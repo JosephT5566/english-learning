@@ -4,7 +4,7 @@ import json
 import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from typing import ClassVar
 from uuid import uuid4
@@ -18,6 +18,7 @@ import app.reviews as reviews_module
 from app.auth import VerifiedGoogleIdentity
 from app.main import create_app
 from tests.integration.auth_helpers import access_headers
+from tests.integration.test_dialogue_tables import create_owned_card
 from tests.integration.test_multilingual_domain_fixture import load_multilingual_fixture
 
 pytestmark = [
@@ -500,3 +501,50 @@ def test_exact_review_replay_survives_access_expiry_and_refresh(
     replay = api_client.post("/v1/reviews", headers=headers, json=review_body())
     assert replay.status_code == 200
     assert replay.json() == first.json()
+
+
+def test_review_invalidates_only_reviewed_active_cache(
+    api_client, migrated_database_engine
+):
+    engine = migrated_database_engine
+    _, other_card = create_owned_card(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text("""
+            INSERT INTO review_dialogue_cache
+                (owner_id, card_id, prompt_version, model, payload, generated_at, expires_at)
+            SELECT owner_id, id, 'v1', 'test', '{}', :generated, :expires
+            FROM learning_cards
+        """),
+            {
+                "generated": REVIEWED_AT - timedelta(days=1),
+                "expires": REVIEWED_AT + timedelta(days=6),
+            },
+        )
+
+    def cache_times():
+        with engine.connect() as conn:
+            return dict(
+                conn.execute(
+                    text(
+                        "SELECT card_id::text, invalidated_at FROM review_dialogue_cache"
+                    )
+                ).all()
+            )
+
+    expected = {ENGLISH_CARD_ID: None, JAPANESE_CARD_ID: None, str(other_card): None}
+    conflict = post_review(
+        api_client, key=str(uuid4()), body=review_body(expected_version=1)
+    )
+    assert conflict.status_code == 409
+    assert cache_times() == expected
+
+    key = str(uuid4())
+    success = post_review(api_client, key=key)
+    assert success.status_code == 200
+    expected[ENGLISH_CARD_ID] = REVIEWED_AT
+    assert cache_times() == expected
+    replay = post_review(api_client, key=key)
+    assert replay.status_code == 200
+    assert replay.json() == success.json()
+    assert cache_times() == expected

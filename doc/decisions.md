@@ -1129,3 +1129,10 @@ There is no API version/compatibility signal in v1; that and update-cue escalati
 work. Reload installed windows after paired API/Pages releases. See the
 [development steps](development.md#pwa-v1-development-and-release-120) and
 [release runbook](training/issues/issue-26/runbook.md).
+
+## 2026-12-02: Invalidate cached dialogue when a review commits (#123)
+
+Dialogue cache rows expire seven days after generation. A successful review invalidates the
+owner's active rows for the reviewed cards in the review transaction. The cache and per-owner
+daily usage tables enable row-level security with the same owner policy as the other owner
+tables and inherit the existing runtime DML grants.

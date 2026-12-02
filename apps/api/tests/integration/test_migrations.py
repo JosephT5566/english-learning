@@ -11,6 +11,7 @@ from sqlalchemy.engine import Engine
 
 from tests.integration.rls import (
     AUTH_TABLES,
+    DIALOGUE_TABLES,
     RLS_TABLES,
     grant_restricted_role,
     restricted_connection,
@@ -31,7 +32,10 @@ RLS_REVISION = "20261105_0008"
 AUTH_REVISION = "20261117_0009"
 
 
+DIALOGUE_REVISION = "20261202_0010"
+
 EXPECTED_HEAD_TABLES = {
+    *DIALOGUE_TABLES,
     "alembic_version",
     "card_embeddings",
     "confirmed_import_mappings",
@@ -76,7 +80,7 @@ def test_clean_postgres_database_supports_reversible_migration_cycle(
         command.upgrade(alembic_config, "head")
 
         assert set(inspect(database_engine).get_table_names()) == EXPECTED_HEAD_TABLES
-        assert current_revision(database_engine) == AUTH_REVISION
+        assert current_revision(database_engine) == DIALOGUE_REVISION
 
         command.downgrade(alembic_config, BASELINE_REVISION)
 
@@ -86,7 +90,7 @@ def test_clean_postgres_database_supports_reversible_migration_cycle(
         command.upgrade(alembic_config, "head")
 
         assert set(inspect(database_engine).get_table_names()) == EXPECTED_HEAD_TABLES
-        assert current_revision(database_engine) == AUTH_REVISION
+        assert current_revision(database_engine) == DIALOGUE_REVISION
 
         command.downgrade(alembic_config, "base")
 
@@ -96,12 +100,14 @@ def test_clean_postgres_database_supports_reversible_migration_cycle(
         command.upgrade(alembic_config, "head")
 
         assert set(inspect(database_engine).get_table_names()) == EXPECTED_HEAD_TABLES
-        assert current_revision(database_engine) == AUTH_REVISION
+        assert current_revision(database_engine) == DIALOGUE_REVISION
     finally:
         database_engine.dispose()
 
 
-def assert_rls_catalog(engine: Engine, *, enabled: bool) -> None:
+def assert_rls_catalog(
+    engine: Engine, *, enabled: bool, dialogue: bool = False
+) -> None:
     """Check flags, policy scope, and predicates independently of migration constants."""
 
     with engine.connect() as connection:
@@ -123,13 +129,14 @@ def assert_rls_catalog(engine: Engine, *, enabled: bool) -> None:
             .mappings()
             .all()
         )
-    assert len(flags) == 11
+    tables = set(RLS_TABLES) if dialogue else set(RLS_TABLES) - set(DIALOGUE_TABLES)
+    assert {row.relname for row in flags} == tables
     assert all(row.relrowsecurity == enabled for row in flags)
     assert all(not row.relforcerowsecurity for row in flags)
     if not enabled:
         assert policies == []
         return
-    expected = {(name, f"{name}_owner_isolation") for name in RLS_TABLES}
+    expected = {(name, f"{name}_owner_isolation") for name in tables}
     expected |= {
         (name, f"{name}_public_deck_read")
         for name in ("learning_decks", "learning_cards")
@@ -163,13 +170,13 @@ def test_rls_upgrade_downgrade_and_reupgrade(
 ) -> None:
     engine = migrated_database_engine
     config = Config(ALEMBIC_CONFIG_PATH)
-    assert_rls_catalog(engine, enabled=True)
+    assert_rls_catalog(engine, enabled=True, dialogue=True)
     command.downgrade(config, CONSENT_REVISION)
     assert current_revision(engine) == CONSENT_REVISION
     assert_rls_catalog(engine, enabled=False)
     command.upgrade(config, "head")
-    assert current_revision(engine) == AUTH_REVISION
-    assert_rls_catalog(engine, enabled=True)
+    assert current_revision(engine) == DIALOGUE_REVISION
+    assert_rls_catalog(engine, enabled=True, dialogue=True)
 
 
 def test_auth_revision_inherits_runtime_grants_and_reverses_cleanly(
@@ -258,6 +265,22 @@ def test_auth_revision_inherits_runtime_grants_and_reverses_cleanly(
         assert not set(AUTH_TABLES) & set(inspect(engine).get_table_names())
         assert_rls_catalog(engine, enabled=True)
         command.upgrade(config, AUTH_REVISION)
-        assert set(inspect(engine).get_table_names()) == EXPECTED_HEAD_TABLES
+        assert set(inspect(engine).get_table_names()) == EXPECTED_HEAD_TABLES - set(
+            DIALOGUE_TABLES
+        )
+        command.upgrade(config, DIALOGUE_REVISION)
+        with restricted_connection(engine) as connection:
+            for table in DIALOGUE_TABLES:
+                for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+                    assert connection.scalar(
+                        text(
+                            "SELECT has_table_privilege(current_user, :table, :privilege)"
+                        ),
+                        {"table": table, "privilege": privilege},
+                    )
+        command.downgrade(config, AUTH_REVISION)
+        assert set(inspect(engine).get_table_names()) == EXPECTED_HEAD_TABLES - set(
+            DIALOGUE_TABLES
+        )
     finally:
         engine.dispose()
