@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 AUTH_TABLES = ("auth_sessions", "auth_refresh_tokens", "auth_access_tokens")
 
+DIALOGUE_TABLES = ("review_dialogue_cache", "dialogue_generation_usage")
+
 RLS_TABLES = (
     "learning_decks",
     "learning_cards",
@@ -21,6 +23,7 @@ RLS_TABLES = (
     "confirmed_import_runs",
     "confirmed_import_mappings",
     "card_embeddings",
+    *DIALOGUE_TABLES,
 )
 
 

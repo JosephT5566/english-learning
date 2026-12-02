@@ -108,6 +108,20 @@ def seed_owner(engine: Engine) -> int:
             """),
             params,
         )
+        connection.execute(
+            text("""
+                INSERT INTO review_dialogue_cache
+                    (owner_id, card_id, prompt_version, model, payload, generated_at, expires_at)
+                VALUES (:owner, :card, 'v1', 'test', '{}', now(), now() + interval '7 days')
+            """),
+            params,
+        )
+        connection.execute(
+            text(
+                "INSERT INTO dialogue_generation_usage (owner_id, usage_date) VALUES (:owner, CURRENT_DATE)"
+            ),
+            params,
+        )
         confirmed = _insert_confirmed_run(
             connection, dry_run_id=dry_run, owner_id=owner, deck_id=deck
         )

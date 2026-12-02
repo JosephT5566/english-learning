@@ -193,6 +193,9 @@ for (const path of ["/", "/review", "/decks", "/decks/pwa-deep-link"]) {
   }) => {
     await seedSignedIn(page);
     await controlled(page);
+    await expect(
+      page.getByRole("link", { name: "Browse decks", exact: true }),
+    ).toBeVisible();
     const before = await page.evaluate(
       ({ refreshKey, profileKey }) => [
         localStorage.getItem(refreshKey),
@@ -438,6 +441,9 @@ test("offline public round uses saved snapshot and retains a signed-in session",
   await seedSignedIn(page);
   await controlled(page);
   await readGuest(page);
+  await expect(
+    page.getByRole("link", { name: "Browse decks", exact: true }),
+  ).toBeVisible();
   const refresh = await page.evaluate(
     (key) => localStorage.getItem(key),
     refreshKey,

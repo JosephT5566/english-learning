@@ -4,7 +4,7 @@ import json
 import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from typing import ClassVar
 from uuid import uuid4
@@ -18,6 +18,7 @@ import app.reviews as reviews_module
 from app.auth import VerifiedGoogleIdentity
 from app.main import create_app
 from tests.integration.auth_helpers import access_headers
+from tests.integration.test_dialogue_tables import create_owned_card
 from tests.integration.test_multilingual_domain_fixture import load_multilingual_fixture
 
 pytestmark = [
@@ -151,6 +152,7 @@ def test_failed_review_commit_emits_no_success_signal(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    cache_id = insert_cache_row(migrated_database_engine, ENGLISH_CARD_ID)
     original_factory = api_client.app.state.database_session_factory
 
     def failing_factory():
@@ -170,6 +172,7 @@ def test_failed_review_commit_emits_no_success_signal(
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "database_unavailable"
     assert review_counts(migrated_database_engine) == (1, 2)
+    assert cache_times(migrated_database_engine) == {cache_id: None}
     captured = capsys.readouterr()
     assert "review_submission_completed" not in captured.out
     assert "private-card-text" not in captured.out + captured.err
@@ -238,6 +241,13 @@ def test_multi_item_batch_preserves_request_order_on_commit_and_replay(
     api_client: TestClient,
     migrated_database_engine: Engine,
 ) -> None:
+    cache_ids = [
+        insert_cache_row(migrated_database_engine, JAPANESE_CARD_ID),
+        insert_cache_row(migrated_database_engine, ENGLISH_CARD_ID),
+        insert_cache_row(
+            migrated_database_engine, ENGLISH_CARD_ID, prompt_version="v2"
+        ),
+    ]
     key = str(uuid4())
     body = {
         "items": [
@@ -255,6 +265,10 @@ def test_multi_item_batch_preserves_request_order_on_commit_and_replay(
     }
 
     first = post_review(api_client, key=key, body=body)
+    assert first.status_code == 200
+    assert cache_times(migrated_database_engine) == dict.fromkeys(
+        cache_ids, REVIEWED_AT
+    )
     replay = post_review(api_client, key=key, body=body)
 
     assert first.status_code == replay.status_code == 200
@@ -500,3 +514,65 @@ def test_exact_review_replay_survives_access_expiry_and_refresh(
     replay = api_client.post("/v1/reviews", headers=headers, json=review_body())
     assert replay.status_code == 200
     assert replay.json() == first.json()
+
+
+def insert_cache_row(engine, card_id, *, prompt_version="v1", invalidated_at=None):
+    with engine.begin() as conn:
+        return conn.execute(
+            text("""
+                INSERT INTO review_dialogue_cache
+                    (owner_id, card_id, prompt_version, model, payload,
+                     generated_at, expires_at, invalidated_at)
+                SELECT owner_id, id, :version, 'test', '{}', :generated, :expires, :invalidated
+                FROM learning_cards WHERE id = :card_id
+                RETURNING id
+            """),
+            {
+                "card_id": card_id,
+                "version": prompt_version,
+                "generated": REVIEWED_AT - timedelta(days=1),
+                "expires": REVIEWED_AT + timedelta(days=6),
+                "invalidated": invalidated_at,
+            },
+        ).scalar_one()
+
+
+def cache_times(engine):
+    with engine.connect() as conn:
+        return dict(
+            conn.execute(
+                text("SELECT id, invalidated_at FROM review_dialogue_cache")
+            ).all()
+        )
+
+
+def test_review_invalidates_only_reviewed_active_cache(
+    api_client, migrated_database_engine
+):
+    engine = migrated_database_engine
+    _, other_card = create_owned_card(engine)
+    old_time = REVIEWED_AT - timedelta(hours=1)
+    historical = insert_cache_row(engine, ENGLISH_CARD_ID, invalidated_at=old_time)
+    replacement = insert_cache_row(engine, ENGLISH_CARD_ID)
+    expected = {
+        historical: old_time,
+        replacement: None,
+        insert_cache_row(engine, JAPANESE_CARD_ID): None,
+        insert_cache_row(engine, other_card): None,
+    }
+    conflict = post_review(
+        api_client, key=str(uuid4()), body=review_body(expected_version=1)
+    )
+    assert conflict.status_code == 409
+    assert cache_times(engine) == expected
+
+    key = str(uuid4())
+    success = post_review(api_client, key=key)
+    assert success.status_code == 200
+    expected[replacement] = REVIEWED_AT
+    assert cache_times(engine) == expected
+    expected[insert_cache_row(engine, ENGLISH_CARD_ID)] = None
+    replay = post_review(api_client, key=key)
+    assert replay.status_code == 200
+    assert replay.json() == success.json()
+    assert cache_times(engine) == expected

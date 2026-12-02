@@ -473,6 +473,15 @@ def submit_reviews(
         if updated.rowcount != 1:
             raise RuntimeError("locked review state changed unexpectedly")
 
+    session.execute(
+        text("""
+            UPDATE review_dialogue_cache
+            SET invalidated_at = :reviewed_at
+            WHERE owner_id = :owner_id AND card_id IN :card_ids
+              AND invalidated_at IS NULL
+        """).bindparams(bindparam("card_ids", expanding=True)),
+        {"owner_id": user.id, "card_ids": card_ids, "reviewed_at": reviewed_at},
+    )
     request.state.review_outcome = "committed"
     request.state.review_item_count = len(results)
     return ReviewResult(
