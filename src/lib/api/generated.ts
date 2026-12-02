@@ -347,7 +347,7 @@ export interface paths {
         post?: never;
         /**
          * Withdraw Consent
-         * @description Clear consent and all owned embeddings in the same request transaction.
+         * @description Clear consent and all owned embeddings and review dialogues in the same request transaction.
          */
         delete: operations["withdraw_consent_v1_me_genai_consent_delete"];
         options?: never;
@@ -369,6 +369,23 @@ export interface paths {
          * @description Commit one bounded review batch or replay its original result.
          */
         post: operations["submit_reviews_v1_reviews_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reviews/dialogues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review Dialogues */
+        post: operations["review_dialogues_v1_reviews_dialogues_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -427,6 +444,8 @@ export interface components {
             /** Messages */
             messages: components["schemas"]["StreamMessage"][];
         };
+        /** @enum {string} */
+        BatchCode: "dialogue_quota_exceeded" | "generation_failed";
         /** CardBulkCreate */
         CardBulkCreate: {
             /** Cards */
@@ -755,6 +774,28 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** DialogueContent */
+        DialogueContent: {
+            /** Target Spans */
+            target_spans: components["schemas"]["TurnSpan"][];
+            /** Translation */
+            translation: string;
+            /** Turns */
+            turns: components["schemas"]["Turn"][];
+        };
+        /** DialogueRequest */
+        DialogueRequest: {
+            /** Card Ids */
+            card_ids: string[];
+        };
+        /** DialogueResponse */
+        DialogueResponse: {
+            code: components["schemas"]["BatchCode"] | null;
+            /** Items */
+            items: components["schemas"]["ReviewContext"][];
+            /** Prompt Version */
+            prompt_version: string;
+        };
         /**
          * DueCard
          * @description A complete review-ready card; review_state is always populated.
@@ -843,6 +884,13 @@ export interface components {
          */
         ErrorResponse: {
             error: components["schemas"]["ErrorBody"];
+        };
+        /** ExampleFallback */
+        ExampleFallback: {
+            /** Example Sentence */
+            example_sentence: string | null;
+            /** Example Translation */
+            example_translation: string | null;
         };
         /** ExtractionRequest */
         ExtractionRequest: {
@@ -984,6 +1032,8 @@ export interface components {
              */
             type: "proposal_state";
         };
+        /** @enum {string} */
+        Kind: "dialogue" | "sentences";
         /**
          * LivenessResponse
          * @description Response returned when the API process can handle requests.
@@ -1099,6 +1149,25 @@ export interface components {
              * Format: password
              */
             refresh_token: string;
+        };
+        /** ReviewContext */
+        ReviewContext: {
+            /**
+             * Card Id
+             * Format: uuid
+             */
+            card_id: string;
+            /** Content */
+            content: components["schemas"]["DialogueContent"] | components["schemas"]["SentencesContent"] | null;
+            fallback: components["schemas"]["ExampleFallback"] | null;
+            /** Generated On */
+            generated_on: string | null;
+            kind: components["schemas"]["Kind"] | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "generated" | "cached" | "fallback_example" | "fallback_term";
         };
         /** ReviewResult */
         ReviewResult: {
@@ -1234,6 +1303,24 @@ export interface components {
             /** Items */
             items: components["schemas"]["SemanticSearchItem"][];
         };
+        /** SentenceSpan */
+        SentenceSpan: {
+            /** End */
+            end: number;
+            /** Sentence Index */
+            sentence_index: number;
+            /** Start */
+            start: number;
+        };
+        /** SentencesContent */
+        SentencesContent: {
+            /** Sentences */
+            sentences: string[];
+            /** Target Spans */
+            target_spans: components["schemas"]["SentenceSpan"][];
+            /** Translation */
+            translation: string;
+        };
         /** SessionCredential */
         SessionCredential: {
             /**
@@ -1333,6 +1420,22 @@ export interface components {
             review_stage: number;
             /** Version */
             version: number;
+        };
+        /** Turn */
+        Turn: {
+            /** Speaker */
+            speaker: string;
+            /** Text */
+            text: string;
+        };
+        /** TurnSpan */
+        TurnSpan: {
+            /** End */
+            end: number;
+            /** Start */
+            start: number;
+            /** Turn Index */
+            turn_index: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -2217,6 +2320,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_dialogues_v1_reviews_dialogues_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DialogueRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DialogueResponse"];
                 };
             };
             /** @description Validation Error */

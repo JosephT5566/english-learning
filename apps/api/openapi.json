@@ -90,6 +90,13 @@
         "title": "AssistantStreamRequest",
         "type": "object"
       },
+      "BatchCode": {
+        "enum": [
+          "dialogue_quota_exceeded",
+          "generation_failed"
+        ],
+        "type": "string"
+      },
       "CardBulkCreate": {
         "additionalProperties": false,
         "properties": {
@@ -1522,6 +1529,94 @@
         "title": "DeckUpdate",
         "type": "object"
       },
+      "DialogueContent": {
+        "additionalProperties": false,
+        "properties": {
+          "target_spans": {
+            "items": {
+              "$ref": "#/components/schemas/TurnSpan"
+            },
+            "minItems": 1,
+            "title": "Target Spans",
+            "type": "array"
+          },
+          "translation": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Translation",
+            "type": "string"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/Turn"
+            },
+            "maxItems": 4,
+            "minItems": 2,
+            "title": "Turns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "turns",
+          "target_spans",
+          "translation"
+        ],
+        "title": "DialogueContent",
+        "type": "object"
+      },
+      "DialogueRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "card_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Card Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "card_ids"
+        ],
+        "title": "DialogueRequest",
+        "type": "object"
+      },
+      "DialogueResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BatchCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewContext"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt_version",
+          "code",
+          "items"
+        ],
+        "title": "DialogueResponse",
+        "type": "object"
+      },
       "DueCard": {
         "description": "A complete review-ready card; review_state is always populated.",
         "properties": {
@@ -1807,6 +1902,39 @@
           "error"
         ],
         "title": "ErrorResponse",
+        "type": "object"
+      },
+      "ExampleFallback": {
+        "additionalProperties": false,
+        "properties": {
+          "example_sentence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Example Sentence"
+          },
+          "example_translation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Example Translation"
+          }
+        },
+        "required": [
+          "example_sentence",
+          "example_translation"
+        ],
+        "title": "ExampleFallback",
         "type": "object"
       },
       "ExtractionRequest": {
@@ -2210,6 +2338,13 @@
         "title": "HistoryProposalState",
         "type": "object"
       },
+      "Kind": {
+        "enum": [
+          "dialogue",
+          "sentences"
+        ],
+        "type": "string"
+      },
       "LivenessResponse": {
         "description": "Response returned when the API process can handle requests.",
         "properties": {
@@ -2558,6 +2693,82 @@
         "title": "RefreshCredential",
         "type": "object"
       },
+      "ReviewContext": {
+        "additionalProperties": false,
+        "properties": {
+          "card_id": {
+            "format": "uuid",
+            "title": "Card Id",
+            "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DialogueContent"
+              },
+              {
+                "$ref": "#/components/schemas/SentencesContent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExampleFallback"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "generated_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated On"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Kind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "enum": [
+              "generated",
+              "cached",
+              "fallback_example",
+              "fallback_term"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "card_id",
+          "source",
+          "kind",
+          "content",
+          "generated_on",
+          "fallback"
+        ],
+        "title": "ReviewContext",
+        "type": "object"
+      },
       "ReviewResult": {
         "properties": {
           "algorithm_version": {
@@ -2904,6 +3115,67 @@
         "title": "SemanticSearchResponse",
         "type": "object"
       },
+      "SentenceSpan": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "sentence_index": {
+            "title": "Sentence Index",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "sentence_index"
+        ],
+        "title": "SentenceSpan",
+        "type": "object"
+      },
+      "SentencesContent": {
+        "additionalProperties": false,
+        "properties": {
+          "sentences": {
+            "items": {
+              "maxLength": 240,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Sentences",
+            "type": "array"
+          },
+          "target_spans": {
+            "items": {
+              "$ref": "#/components/schemas/SentenceSpan"
+            },
+            "minItems": 1,
+            "title": "Target Spans",
+            "type": "array"
+          },
+          "translation": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Translation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sentences",
+          "target_spans",
+          "translation"
+        ],
+        "title": "SentencesContent",
+        "type": "object"
+      },
       "SessionCredential": {
         "additionalProperties": false,
         "properties": {
@@ -3170,6 +3442,53 @@
           "version"
         ],
         "title": "TransitionState",
+        "type": "object"
+      },
+      "Turn": {
+        "additionalProperties": false,
+        "properties": {
+          "speaker": {
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Speaker",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "speaker",
+          "text"
+        ],
+        "title": "Turn",
+        "type": "object"
+      },
+      "TurnSpan": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "integer"
+          },
+          "turn_index": {
+            "title": "Turn Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "turn_index"
+        ],
+        "title": "TurnSpan",
         "type": "object"
       },
       "ValidationError": {
@@ -4438,7 +4757,7 @@
     },
     "/v1/me/genai-consent": {
       "delete": {
-        "description": "Clear consent and all owned embeddings in the same request transaction.",
+        "description": "Clear consent and all owned embeddings and review dialogues in the same request transaction.",
         "operationId": "withdraw_consent_v1_me_genai_consent_delete",
         "responses": {
           "200": {
@@ -4563,6 +4882,49 @@
           }
         ],
         "summary": "Submit Reviews"
+      }
+    },
+    "/v1/reviews/dialogues": {
+      "post": {
+        "operationId": "review_dialogues_v1_reviews_dialogues_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DialogueRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DialogueResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Review Dialogues"
       }
     },
     "/v1/reviews/due": {

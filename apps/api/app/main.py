@@ -25,6 +25,7 @@ from app.guest_export import router as guest_export_router
 from app.health import router as health_router
 from app.reads import router as reads_router
 from app.request_context import RequestContextMiddleware
+from app.review_dialogue_routes import router as review_dialogue_router
 from app.reviews import router as reviews_router
 from app.semantic_search import router as semantic_search_router
 from app.writes import router as writes_router
@@ -88,5 +89,6 @@ def create_app() -> FastAPI:
     app.include_router(extraction_router)
     app.include_router(assistant_router)
     app.include_router(reviews_router)
+    app.include_router(review_dialogue_router)
     app.include_router(semantic_search_router)
     return app

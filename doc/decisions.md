@@ -1136,3 +1136,13 @@ Dialogue cache rows expire seven days after generation. A successful review inva
 owner's active rows for the reviewed cards in the review transaction. The cache and per-owner
 daily usage tables enable row-level security with the same owner policy as the other owner
 tables and inherit the existing runtime DML grants.
+
+## 2026-12-02: Reserve review dialogue quota before generation (#123)
+
+Each owner can send up to 30 uncached cards per Asia/Taipei day. The API reserves the
+whole batch in one conditional upsert and commits before the model call. Provider failures
+and rejected items still count. Cache hits cost no quota. Missing model or project settings
+disable the endpoint before any cache read. The endpoint caps output at 2,000 tokens or the
+configured maximum, whichever is lower. The 2,000-token budget is an unmeasured estimate.
+Before persisting validated content, the API rechecks consent under the shared user lock.
+Withdrawal deletes the owner's dialogue cache in the consent transaction and retains usage.

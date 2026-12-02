@@ -106,9 +106,7 @@ class SentenceSpan(_Span):
     sentence_index: int
 
 
-class DialogueItem(_Model):
-    card_id: UUID
-    kind: Literal["dialogue"]
+class DialogueContent(_Model):
     turns: Annotated[list[Turn], Field(min_length=2, max_length=4)]
     target_spans: Annotated[list[TurnSpan], Field(min_length=1)]
     translation: Translation
@@ -123,9 +121,7 @@ class DialogueItem(_Model):
         return self
 
 
-class SentencesItem(_Model):
-    card_id: UUID
-    kind: Literal["sentences"]
+class SentencesContent(_Model):
     sentences: Annotated[
         list[Annotated[English, AfterValidator(_sentence)]],
         Field(min_length=1, max_length=4),
@@ -140,6 +136,16 @@ class SentencesItem(_Model):
         ):
             raise ValueError("invalid sentence span")
         return self
+
+
+class DialogueItem(DialogueContent):
+    card_id: UUID
+    kind: Literal["dialogue"]
+
+
+class SentencesItem(SentencesContent):
+    card_id: UUID
+    kind: Literal["sentences"]
 
 
 type Item = Annotated[DialogueItem | SentencesItem, Field(discriminator="kind")]
