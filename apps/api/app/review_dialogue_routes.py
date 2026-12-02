@@ -1,7 +1,8 @@
 """Generate at most one batch of review contexts for the caller's due English cards."""
 
 import json
-from datetime import date
+from contextlib import contextmanager
+from datetime import date, timedelta
 from typing import Annotated, Literal, NotRequired, TypedDict
 from uuid import UUID
 
@@ -26,6 +27,9 @@ from app.writes import SessionDependency, WriteModel
 
 router = APIRouter(prefix="/v1/reviews")
 PROMPT_VERSION = "dialogue-v1"
+PENDING_VERSION = f"{PROMPT_VERSION}:pending"
+# Allow ample time beyond the maximum 120-second provider timeout before reclaiming.
+CLAIM_TTL = timedelta(minutes=10)
 # Unmeasured estimate for ten compact items; a lower configured ceiling wins.
 MAX_OUTPUT_TOKENS = 2000
 type Kind = Literal["dialogue", "sentences"]
@@ -140,9 +144,15 @@ def clean_stale_contexts(session, owner_id, now):
     session.execute(
         text("""
         DELETE FROM review_dialogue_cache WHERE owner_id = :owner
-          AND (expires_at <= :now OR invalidated_at IS NOT NULL)
+          AND (expires_at <= :now OR invalidated_at IS NOT NULL
+               OR (prompt_version = :pending AND generated_at < :cutoff))
     """),
-        {"owner": owner_id, "now": now},
+        {
+            "owner": owner_id,
+            "now": now,
+            "pending": PENDING_VERSION,
+            "cutoff": now - CLAIM_TTL,
+        },
     )
 
 
@@ -165,6 +175,53 @@ def cached_contexts(session, owner_id, card_ids, now):
         )
         for row in rows
     }
+
+
+def claim_misses(session, owner_id, misses, model, now):
+    rows = session.execute(
+        text("""
+        INSERT INTO review_dialogue_cache
+            (owner_id, card_id, prompt_version, model, payload, generated_at, expires_at)
+        SELECT owner_id, id, :pending, :model, '{}'::jsonb, :now, :expires
+        FROM learning_cards WHERE owner_id = :owner AND id = ANY(:ids)
+        ORDER BY id
+        ON CONFLICT (owner_id, card_id, prompt_version) WHERE invalidated_at IS NULL DO NOTHING
+        RETURNING card_id, id
+    """),
+        {
+            "owner": owner_id,
+            "ids": misses,
+            "pending": PENDING_VERSION,
+            "model": model,
+            "now": now,
+            "expires": now + timedelta(days=7),
+        },
+    )
+    return dict(rows.tuples().all())
+
+
+def release_claims(session, owner_id, claim_ids):
+    session.execute(
+        text(
+            "DELETE FROM review_dialogue_cache WHERE owner_id = :owner AND id = ANY(:ids)"
+        ),
+        {"owner": owner_id, "ids": list(claim_ids)},
+    )
+
+
+@contextmanager
+def dispatched_claims(session, owner_id, claim_ids):
+    # Commit the reservation and release the connection before entering the provider.
+    session.commit()
+    try:
+        yield
+        release_claims(session, owner_id, claim_ids)
+        session.commit()
+    except Exception:
+        session.rollback()
+        with session.begin():
+            release_claims(session, owner_id, claim_ids)
+        raise
 
 
 def reserve_quota(session, owner_id, day, count):
@@ -283,41 +340,52 @@ def review_dialogues(
 
     clean_stale_contexts(session, user.id, now)
     contexts = cached_contexts(session, user.id, ids, now)
-    misses = [cards[card_id] for card_id in ids if card_id not in contexts]
+    misses = [card_id for card_id in ids if card_id not in contexts]
     if not misses:
         return assemble_response(ids, cards, contexts, None)
+    claims = claim_misses(session, user.id, misses, settings.generation_model, now)
+    if claims:
+        # A prior generator may have committed content and released its claim
+        # between our cache lookup and our successful insert.
+        completed = cached_contexts(session, user.id, list(claims), now)
+        if completed:
+            release_claims(session, user.id, [claims.pop(key) for key in completed])
+            contexts.update(completed)
+    if not claims:
+        return assemble_response(ids, cards, contexts, None)
     if not reserve_quota(
-        session, user.id, now.astimezone(reviews.TAIPEI).date(), len(misses)
+        session, user.id, now.astimezone(reviews.TAIPEI).date(), len(claims)
     ):
+        release_claims(session, user.id, claims.values())
         return assemble_response(ids, cards, contexts, "dialogue_quota_exceeded")
-    batch = generation_request(misses)
-    session.commit()
-
-    try:
-        result = request.app.state.generation_provider.generate(
-            batch,
-            model=settings.generation_model,
-            project=settings.vertex_project_id,
-            location=settings.effective_generation_location,
-            timeout_seconds=settings.generation_timeout_seconds,
-            max_output_tokens=min(
-                MAX_OUTPUT_TOKENS, settings.generation_max_output_tokens
-            ),
-        )
-    except GenerationFailure:
-        return assemble_response(ids, cards, contexts, "generation_failed")
-
-    validated = validate_batch(result.text, misses)
-    if "invalid_envelope" in validated.values():
-        return assemble_response(ids, cards, contexts, "generation_failed")
-    if has_genai_consent(session, user.id, lock=True):
-        contexts.update(
-            store_generated(
-                session,
-                user.id,
-                cards,
-                validated,
-                result.model or settings.generation_model,
+    claimed_cards = [cards[key] for key in misses if key in claims]
+    batch = generation_request(claimed_cards)
+    with dispatched_claims(session, user.id, claims.values()):
+        try:
+            result = request.app.state.generation_provider.generate(
+                batch,
+                model=settings.generation_model,
+                project=settings.vertex_project_id,
+                location=settings.effective_generation_location,
+                timeout_seconds=settings.generation_timeout_seconds,
+                max_output_tokens=min(
+                    MAX_OUTPUT_TOKENS, settings.generation_max_output_tokens
+                ),
             )
-        )
+        except GenerationFailure:
+            return assemble_response(ids, cards, contexts, "generation_failed")
+
+        validated = validate_batch(result.text, claimed_cards)
+        if "invalid_envelope" in validated.values():
+            return assemble_response(ids, cards, contexts, "generation_failed")
+        if has_genai_consent(session, user.id, lock=True):
+            contexts.update(
+                store_generated(
+                    session,
+                    user.id,
+                    cards,
+                    validated,
+                    result.model or settings.generation_model,
+                )
+            )
     return assemble_response(ids, cards, contexts, None)

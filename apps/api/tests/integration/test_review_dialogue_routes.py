@@ -2,7 +2,7 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from threading import Barrier, local
+from threading import Barrier, Event
 from uuid import uuid4
 
 import pytest
@@ -289,6 +289,7 @@ def test_quota_all_or_none_and_taipei_midnight(
         "fallback_term",
     ]
     assert not provider.calls
+    assert not cache_times(engine)
     output(provider, sentence())
     assert post(api_client, CARD).json()["items"][0]["source"] == "generated"
     denied = post(api_client, second, CARD).json()
@@ -355,12 +356,17 @@ def test_consent_precedes_kill_switch_before_cache(
 
 def test_withdrawal_during_generation(api_client, provider, migrated_database_engine):
     def withdraw():
+        with migrated_database_engine.connect() as conn:
+            assert conn.scalars(
+                text("SELECT prompt_version FROM review_dialogue_cache")
+            ).all() == ["dialogue-v1:pending"]
         assert (
             api_client.delete(
                 CONSENT, headers=bearer(api_client, "fixture-token")
             ).status_code
             == 200
         )
+        assert not cache_times(migrated_database_engine)
 
     provider.check = withdraw
     output(provider, sentence())
@@ -506,30 +512,75 @@ def test_persistence_cleanup_rolls_back_with_insert(
     assert usage(engine) == [(NOW.date(), 1)]
 
 
+@pytest.mark.parametrize("mixed", [False, True], ids=["identical", "mixed"])
 def test_overlapping_retries_return_winning_row(
-    api_client, provider, migrated_database_engine, monkeypatch
+    api_client, provider, migrated_database_engine, monkeypatch, mixed
 ):
-    barrier = Barrier(2)
-    clock = local()
-    monkeypatch.setattr(reviews, "review_clock", lambda: getattr(clock, "now", NOW))
+    engine = migrated_database_engine
+    other = add_due(engine, "book") if mixed else None
+    entered = Event()
+    release = Event()
+    batches = []
 
     def generate(request, **options):
-        index = barrier.wait(timeout=5)
-        clock.now = NOW + timedelta(minutes=index)
-        item = {**sentence(), "translation": ["巧合。", "機緣。"][index]}
-        return GenerationResult(text=json.dumps({"items": [item]}))
+        batch = request.data["cards"]
+        batches.append([card["card_id"] for card in batch])
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(timeout=10)
+        items = [sentence(card["card_id"], card["term"]) for card in batch]
+        return GenerationResult(text=json.dumps({"items": items}))
 
     monkeypatch.setattr(provider, "generate", generate)
-    with ThreadPoolExecutor(2) as pool:
-        items = list(
-            pool.map(lambda _: post(api_client, CARD).json()["items"][0], range(2))
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(post, api_client, CARD)
+        try:
+            assert entered.wait(timeout=5)
+            retry = post(api_client, *([CARD, other] if mixed else [CARD]))
+            retry.raise_for_status()
+        finally:
+            release.set()
+        generated = first.result().json()["items"][0]
+
+    expected_batches = [[CARD], [other]] if mixed else [[CARD]]
+    assert batches == expected_batches
+    assert usage(engine) == [(NOW.date(), len(expected_batches))]
+    assert [item["source"] for item in retry.json()["items"]] == (
+        ["fallback_example", "generated"] if mixed else ["fallback_example"]
+    )
+    assert generated["source"] == "generated"
+    with engine.connect() as conn:
+        versions = conn.scalars(
+            text("SELECT prompt_version FROM review_dialogue_cache")
+        ).all()
+    assert versions == [review_dialogue_routes.PROMPT_VERSION] * len(expected_batches)
+    assert post(api_client, CARD).json()["items"] == [{**generated, "source": "cached"}]
+    assert batches == expected_batches
+
+
+def test_abandoned_claim_expires(
+    api_client, provider, migrated_database_engine, monkeypatch
+):
+    engine = migrated_database_engine
+    claim = insert_cache_row(engine, CARD, prompt_version="dialogue-v1:pending")
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE review_dialogue_cache SET generated_at=:now, expires_at=:expires WHERE id=:id"
+            ),
+            {"now": NOW, "expires": NOW + timedelta(days=7), "id": claim},
         )
-    hit = post(api_client, CARD).json()["items"][0]
-    assert sorted(item["source"] for item in items) == ["cached", "generated"]
-    assert all({**item, "source": "cached"} == hit for item in items)
-    assert len(cache_times(migrated_database_engine)) == 1
-    # Both requests reserved and sent the card before either had a cache hit.
-    assert usage(migrated_database_engine) == [(NOW.date(), 2)]
+    output(provider, sentence())
+    assert post(api_client, CARD).json()["items"][0]["source"] == "fallback_example"
+    assert not provider.calls and not usage(engine)
+    assert set(cache_times(engine)) == {claim}
+
+    later = NOW + review_dialogue_routes.CLAIM_TTL + timedelta(seconds=1)
+    monkeypatch.setattr(reviews, "review_clock", lambda: later)
+    assert post(api_client, CARD).json()["items"][0]["source"] == "generated"
+    assert len(provider.calls) == 1
+    assert usage(engine) == [(later.astimezone(reviews.TAIPEI).date(), 1)]
+    assert claim not in cache_times(engine)
 
 
 def test_deleted_card_falls_back_during_generation(
