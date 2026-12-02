@@ -31,7 +31,9 @@ _UNSAFE = re.compile(
     r"<\s*/?\s*[a-z][\w:-]*(?:\s[^<>]*)?\s*/?>|<!--|<!doctype\b"
     r"|\b(?:[a-z][a-z0-9+.-]*://|www\.)"
     r"|[\"”’]\s*(?:[-—–(]\s*)?from\s+\S"
-    r"|(?:^|[\n\"'”’(—–-])\s*from (?:the |a )?(?:film|movie|(?:tv )?show|series)\b",
+    r"|(?:^|[\n\"'”’(—–-])\s*(?:from|in) (?:the |a )?"
+    r"(?:film|movie|(?:tv )?show|series)\s+(?-i:[A-Z]|[\"'“‘])"
+    r"|\bas said in (?:the |a )?(?:film|movie|(?:tv )?show|series)\b",
     re.IGNORECASE,
 )
 
@@ -160,6 +162,19 @@ def _normalize(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
+def _matches_term(line: str, start: int, end: int, term: str) -> bool:
+    # Normalization ignores outer whitespace; check the edges of the occurrence itself.
+    while start < end and line[start].isspace():
+        start += 1
+    while end > start and line[end - 1].isspace():
+        end -= 1
+    return (
+        (start == 0 or not line[start - 1].isalnum())
+        and (end == len(line) or not line[end].isalnum())
+        and _normalize(line[start:end]) == term
+    )
+
+
 def _find_span(lines: Sequence[str], term: str) -> tuple[int, int, int] | None:
     # Search original code-point slices: normalization can compose or expand characters.
     for index, line in enumerate(lines):
@@ -169,7 +184,7 @@ def _find_span(lines: Sequence[str], term: str) -> tuple[int, int, int] | None:
             if char.isspace():
                 continue
             for end in range(start + 1, len(line) + 1):
-                if _normalize(line[start:end]) == term:
+                if _matches_term(line, start, end, term):
                     return index, start, end
     return None
 
@@ -180,11 +195,13 @@ def _match_target(item: Item, term: str) -> Item | Failure:
         return "target_missing"
     if isinstance(item, DialogueItem):
         lines = [t.text for t in item.turns]
-        slices = [lines[s.turn_index][s.start : s.end] for s in item.target_spans]
+        spans = ((s.turn_index, s.start, s.end) for s in item.target_spans)
     else:
         lines = item.sentences
-        slices = [lines[s.sentence_index][s.start : s.end] for s in item.target_spans]
-    if all(_normalize(part) == term for part in slices):
+        spans = ((s.sentence_index, s.start, s.end) for s in item.target_spans)
+    if all(
+        _matches_term(lines[index], start, end, term) for index, start, end in spans
+    ):
         return item
     match = _find_span(lines, term)
     if match is None:

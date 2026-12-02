@@ -63,7 +63,7 @@ def test_dialogue_at_turn_limits_and_span_edges(count):
 @pytest.mark.parametrize("count", [1, 4])
 def test_sentences_at_limits(count):
     item = sentences()
-    item["sentences"] = ["Lamp" + "a" * 235 + "."] * count
+    item["sentences"] = ["Lamp " + "a" * 234 + "."] * count
     item["translation"] = "照" * 1000
     assert validate(item)[A].model_dump(mode="json") == item
 
@@ -72,7 +72,7 @@ def test_sentences_at_limits(count):
 def test_total_includes_speaker_labels(extra):
     item = dialogue()
     item["turns"] = [
-        {"speaker": "a" * 10, "text": "a" * 236 + "lamp"} for _ in range(4)
+        {"speaker": "a" * 10, "text": "a" * 235 + " lamp"} for _ in range(4)
     ]
     item["turns"][0]["speaker"] += "a" * extra
     item["target_spans"] = [{"turn_index": 0, "start": 236, "end": 240}]
@@ -96,7 +96,7 @@ def test_invalid_turn_count(count):
         {"sentences": []},
         {"sentences": ["Lamp."] * 5},
         {"kind": "dialogue"},
-        {"sentences": ["Lamp" + "a" * 236 + "."]},
+        {"sentences": ["Lamp " + "a" * 235 + "."]},
         {"translation": "照" * 1001},
         {"translation": "An English translation."},
         {"translation": "<script>字</script>"},
@@ -109,6 +109,8 @@ def test_invalid_turn_count(count):
         {"sentences": ["<b>Lamp</b>."]},
         {"sentences": ["“Lamp.” — from the film Nowhere."]},
         {"sentences": ["“Lamp.” (from Paper Sky)."]},
+        {"sentences": ["As said in the film Nowhere, light the lamp."]},
+        {"sentences": ["From the movie Paper Sky, ‘Light the lamp.’"]},
         {"owner": 1},
         {"turns": []},
         {"target_spans": []},
@@ -179,6 +181,68 @@ def test_repair_uses_original_code_points_after_normalization(kind):
     ]
 
 
+@pytest.mark.parametrize(
+    "term,text,start,end",
+    [
+        ("art", "The cart.", 5, 8),
+        ("lamp", "The lamps.", 4, 8),
+        ("art", "The 2art.", 5, 8),
+        ("lamp", "The lamp2.", 4, 8),
+    ],
+)
+@pytest.mark.parametrize("supply_substring", [True, False])
+def test_embedded_term_is_missing(term, text, start, end, supply_substring):
+    item = sentences()
+    item["sentences"] = [text]
+    if not supply_substring:
+        start, end = 0, 3
+    item["target_spans"] = [{"sentence_index": 0, "start": start, "end": end}]
+    assert validate(item, cards=[{"card_id": A, "term": term}])[A] == "target_missing"
+
+
+def test_repair_skips_embedded_occurrence():
+    item = sentences()
+    item["sentences"] = ["The cart held art."]
+    item["target_spans"] = [{"sentence_index": 0, "start": 5, "end": 8}]
+    result = validate(item, cards=[{"card_id": A, "term": "art"}])[A]
+    assert result.model_dump()["target_spans"] == [
+        {"sentence_index": 0, "start": 14, "end": 17}
+    ]
+
+
+def test_movie_theater_is_an_ordinary_location():
+    item = sentences()
+    item["sentences"] = ["From the movie theater, we walked home."]
+    item["target_spans"] = [{"sentence_index": 0, "start": 27, "end": 33}]
+    result = validate(item, cards=[{"card_id": A, "term": "walked"}])[A]
+    assert result.model_dump(mode="json") == item
+
+
+@pytest.mark.parametrize("kind", ["dialogue", "sentences"])
+@pytest.mark.parametrize("both_match", [True, False])
+def test_all_supplied_spans_must_match(kind, both_match):
+    lines = ["Lamp here.", "The lamp."]
+    if kind == "dialogue":
+        item = dialogue()
+        for turn, line in zip(item["turns"], lines, strict=True):
+            turn["text"] = line
+        key = "turn_index"
+    else:
+        item = sentences()
+        item["sentences"] = lines
+        key = "sentence_index"
+    first = {key: 0, "start": 0, "end": 4}
+    second = {key: 1, "start": 4, "end": 8}
+    item["target_spans"] = [
+        first,
+        second if both_match else {key: 0, "start": 5, "end": 9},
+    ]
+    result = validate(item)[A]
+    assert result.model_dump()["target_spans"] == (
+        [first, second] if both_match else [first]
+    )
+
+
 def test_missing_target_and_untrusted_card_fields():
     cards = [
         {"card_id": A, "term": "unlit"},
@@ -232,6 +296,7 @@ def test_malformed_envelope_fails_all(raw):
         ("My lamp is on.", "燈亮著。", "fallback_example"),
         ("My lamp is on.", None, "fallback_example"),
         (None, None, "fallback_term"),
+        (None, "舊翻譯", "fallback_term"),
     ],
 )
 def test_fallback_uses_existing_example(example, translation, source):
@@ -240,7 +305,10 @@ def test_fallback_uses_existing_example(example, translation, source):
         "source": source,
         "kind": None,
         "content": None,
-        "fallback": {"example_sentence": example, "example_translation": translation},
+        "fallback": {
+            "example_sentence": example,
+            "example_translation": translation if example else None,
+        },
     }
 
 
