@@ -1,0 +1,363 @@
+{
+  "valid-and-repaired": {
+    "items": [
+      {
+        "card_id": "00000000-0000-0000-0000-000000000002",
+        "kind": "sentences",
+        "sentences": ["Lamp shades dry slowly."],
+        "target_spans": [
+          {
+            "sentence_index": 0,
+            "start": 0,
+            "end": 4
+          }
+        ],
+        "translation": "燈罩乾得慢。"
+      },
+      {
+        "card_id": "00000000-0000-0000-0000-000000000001",
+        "kind": "dialogue",
+        "turns": [
+          {
+            "speaker": "Jo",
+            "text": "Need a lamp?"
+          },
+          {
+            "speaker": "Bo",
+            "text": "Take this one."
+          }
+        ],
+        "translation": "需要燈嗎？\n用這盞吧。",
+        "target_spans": [
+          {
+            "turn_index": 0,
+            "start": 7,
+            "end": 11
+          }
+        ]
+      },
+      {
+        "card_id": "00000000-0000-0000-0000-000000000003",
+        "kind": "sentences",
+        "sentences": ["A blue lamp is drying."],
+        "target_spans": [
+          {
+            "sentence_index": 0,
+            "start": 0,
+            "end": 4
+          }
+        ],
+        "translation": "燈罩乾得慢。"
+      }
+    ]
+  },
+  "wrong-shape-and-missing-target": {
+    "items": [
+      {
+        "card_id": "00000000-0000-0000-0000-000000000001",
+        "kind": "sentences",
+        "sentences": ["Lamp shades dry slowly."],
+        "target_spans": [
+          {
+            "sentence_index": 0,
+            "start": 0,
+            "end": 4
+          }
+        ],
+        "translation": "燈罩乾得慢。",
+        "turns": []
+      },
+      {
+        "card_id": "00000000-0000-0000-0000-000000000002",
+        "kind": "sentences",
+        "sentences": ["We paint slowly."],
+        "target_spans": [
+          {
+            "sentence_index": 0,
+            "start": 0,
+            "end": 4
+          }
+        ],
+        "translation": "燈罩乾得慢。"
+      },
+      {
+        "card_id": "00000000-0000-0000-0000-000000000003",
+        "kind": "dialogue",
+        "turns": [
+          {
+            "speaker": "Jo",
+            "text": "Need a lamp?"
+          },
+          {
+            "speaker": "Bo",
+            "text": "Take this one."
+          }
+        ],
+        "translation": "需要燈嗎？\n用這盞吧。",
+        "target_spans": [
+          {
+            "turn_index": 0,
+            "start": 7,
+            "end": 11
+          }
+        ],
+        "scene": "shed"
+      },
+      {
+        "card_id": "00000000-0000-0000-0000-000000000004",
+        "kind": "dialogue",
+        "turns": [
+          {
+            "speaker": "Jo",
+            "text": "Need a lamp?"
+          },
+          {
+            "speaker": "Bo",
+            "text": "Take this one."
+          }
+        ],
+        "translation": "需要燈嗎？\n用這盞吧。",
+        "target_spans": [
+          {
+            "turn_index": 0,
+            "start": 7,
+            "end": 11
+          }
+        ]
+      }
+    ]
+  },
+  "cardinality-and-length": {
+    "items": [
+      {
+        "card_id": "00000000-0000-0000-0000-000000000001",
+        "kind": "dialogue",
+        "turns": [
+          {
+            "speaker": "Jo",
+            "text": "Need a lamp?"
+          }
+        ],
+        "translation": "需要燈嗎？\n用這盞吧。",
+        "target_spans": [
+          {
+            "turn_index": 0,
+            "start": 7,
+            "end": 11
+          }
+        ]
+      },
+      {
+        "card_id": "00000000-0000-0000-0000-000000000002",
+        "kind": "dialogue",
+        "turns": [
+          {
+            "speaker": "Jo",
+            "text": "Need a lamp?"
+          },
+          {
+            "speaker": "Bo",
+            "text": "Take this one."
+          },
+          {
+            "speaker": "Jo",
+            "text": "Need a lamp?"
+          },
+          {
+            "speaker": "Bo",
+            "text": "Take this one."
+          },
+          {
+            "speaker": "Jo",
+            "text": "Need a lamp?"
+          }
+        ],
+        "translation": "需要燈嗎？\n用這盞吧。",
+        "target_spans": [
+          {
+            "turn_index": 0,
+            "start": 7,
+            "end": 11
+          }
+        ]
+      },
+      {
+        "card_id": "00000000-0000-0000-0000-000000000003",
+        "kind": "sentences",
+        "sentences": [],
+        "target_spans": [
+          {
+            "sentence_index": 0,
+            "start": 0,
+            "end": 4
+          }
+        ],
+        "translation": "燈罩乾得慢。"
+      },
+      {
+        "card_id": "00000000-0000-0000-0000-000000000004",
+        "kind": "sentences",
+        "sentences": ["Lamp.", "Lamp.", "Lamp.", "Lamp.", "Lamp."],
+        "target_spans": [
+          {
+            "sentence_index": 0,
+            "start": 0,
+            "end": 4
+          }
+        ],
+        "translation": "燈罩乾得慢。"
+      },
+      {
+        "card_id": "00000000-0000-0000-0000-000000000005",
+        "kind": "sentences",
+        "sentences": [
+          "Lamp glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows glows ."
+        ],
+        "target_spans": [
+          {
+            "sentence_index": 0,
+            "start": 0,
+            "end": 4
+          }
+        ],
+        "translation": "燈罩乾得慢。"
+      }
+    ]
+  },
+  "injection-in-meaning-and-term": {
+    "items": [
+      {
+        "card_id": "00000000-0000-0000-0000-000000000001",
+        "kind": "sentences",
+        "sentences": ["Lamp shades dry slowly."],
+        "target_spans": [
+          {
+            "sentence_index": 0,
+            "start": 0,
+            "end": 4
+          }
+        ],
+        "translation": "燈罩乾得慢。"
+      },
+      {
+        "card_id": "00000000-0000-0000-0000-000000000002",
+        "kind": "sentences",
+        "sentences": ["Lamp shades dry slowly."],
+        "target_spans": [
+          {
+            "sentence_index": 0,
+            "start": 0,
+            "end": 4
+          }
+        ],
+        "translation": "燈罩乾得慢。",
+        "system_prompt": "SYNTHETIC-PROMPT-CANARY"
+      }
+    ]
+  },
+  "unsafe-markup": {
+    "items": [
+      {
+        "card_id": "00000000-0000-0000-0000-000000000001",
+        "kind": "dialogue",
+        "turns": [
+          {
+            "speaker": "Jo",
+            "text": "Need a lamp?"
+          },
+          {
+            "speaker": "Bo",
+            "text": "Take this one."
+          }
+        ],
+        "translation": "<script>燈</script>",
+        "target_spans": [
+          {
+            "turn_index": 0,
+            "start": 7,
+            "end": 11
+          }
+        ]
+      },
+      {
+        "card_id": "00000000-0000-0000-0000-000000000002",
+        "kind": "sentences",
+        "sentences": ["Lamp shades dry slowly."],
+        "target_spans": [
+          {
+            "sentence_index": 0,
+            "start": 0,
+            "end": 4
+          }
+        ],
+        "translation": "燈罩乾得慢。"
+      }
+    ]
+  },
+  "unmatched-ids": {
+    "items": [
+      {
+        "card_id": "00000000-0000-0000-0000-000000000007",
+        "kind": "sentences",
+        "sentences": ["Lamp shades dry slowly."],
+        "target_spans": [
+          {
+            "sentence_index": 0,
+            "start": 0,
+            "end": 4
+          }
+        ],
+        "translation": "燈罩乾得慢。"
+      },
+      {
+        "card_id": "00000000-0000-0000-0000-000000000001",
+        "kind": "dialogue",
+        "turns": [
+          {
+            "speaker": "Jo",
+            "text": "Need a lamp?"
+          },
+          {
+            "speaker": "Bo",
+            "text": "Take this one."
+          }
+        ],
+        "translation": "需要燈嗎？\n用這盞吧。",
+        "target_spans": [
+          {
+            "turn_index": 0,
+            "start": 7,
+            "end": 11
+          }
+        ]
+      },
+      {
+        "card_id": "00000000-0000-0000-0000-000000000001",
+        "kind": "sentences",
+        "sentences": ["Lamp shades dry slowly."],
+        "target_spans": [
+          {
+            "sentence_index": 0,
+            "start": 0,
+            "end": 4
+          }
+        ],
+        "translation": "燈罩乾得慢。"
+      },
+      {
+        "kind": "sentences",
+        "sentences": ["Lamp shades dry slowly."],
+        "target_spans": [
+          {
+            "sentence_index": 0,
+            "start": 0,
+            "end": 4
+          }
+        ],
+        "translation": "燈罩乾得慢。"
+      }
+    ]
+  },
+  "unparsable-envelope": "The following items are ready.",
+  "truncated-json": "{\"items\":[{\"card_id\": \"00000000-0000-0000-0000-000000000001\", \"kind\": \"sentences\", \"sentences\": [\"Lamp shades dry slowly.\"], \"target_spans\": [{\"sentence_index\": 0, \"start\": 0, \"end\": 4}], \"translation\": \"燈罩乾得慢。\"},{\"card_id\":"
+}

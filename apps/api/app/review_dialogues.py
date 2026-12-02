@@ -1,0 +1,247 @@
+"""Validate untrusted review generation output without provider or storage dependencies."""
+
+import json
+import re
+import unicodedata
+from collections.abc import Sequence
+from typing import Annotated, Literal, Self, TypedDict
+from uuid import UUID
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
+
+
+class RequestedCard(TypedDict):
+    card_id: UUID
+    term: str
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+
+_UNSAFE = re.compile(
+    r"<\s*/?\s*[a-z][\w:-]*(?:\s[^<>]*)?\s*/?>|<!--|<!doctype\b"
+    r"|\b(?:[a-z][a-z0-9+.-]*://|www\.)"
+    r"|[\"”’]\s*(?:[-—–(]\s*)?from\s+\S"
+    r"|(?:^|[\n\"'”’(—–-])\s*from (?:the |a )?(?:film|movie|(?:tv )?show|series)\b",
+    re.IGNORECASE,
+)
+
+
+def _check_text(value: str, *, multiline: bool = False) -> str:
+    if not value.strip() or _UNSAFE.search(value):
+        raise ValueError("blank or unsafe text")
+    for char in value:
+        if multiline and char == "\n":
+            continue
+        if unicodedata.category(char) in {"Cc", "Cf", "Cs"}:
+            raise ValueError("control character")
+    return value
+
+
+def _english(value: str) -> str:
+    _check_text(value)
+    names = [unicodedata.name(c, "") for c in value if c.isalpha()]
+    if sum("LATIN" in name for name in names) * 2 <= len(names):
+        raise ValueError("expected mainly Latin letters")
+    return value
+
+
+def _sentence(value: str) -> str:
+    if not value.rstrip().rstrip("\"'”’)]").endswith((".", "?", "!", "…")):
+        raise ValueError("missing terminal punctuation")
+    return value
+
+
+def _translation(value: str) -> str:
+    _check_text(value, multiline=True)
+    if not any(
+        unicodedata.name(c, "").startswith(
+            ("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH")
+        )
+        for c in value
+    ):
+        raise ValueError("translation requires Han characters")
+    return value
+
+
+English = Annotated[str, Field(min_length=1, max_length=240), AfterValidator(_english)]
+Translation = Annotated[
+    str, Field(min_length=1, max_length=1000), AfterValidator(_translation)
+]
+
+
+class Turn(_Model):
+    speaker: Annotated[
+        str, Field(min_length=1, max_length=20), AfterValidator(_check_text)
+    ]
+    text: English
+
+
+class _Span(_Model):
+    start: int
+    end: int
+
+    def in_bounds(self, index: int, lines: Sequence[str]) -> bool:
+        return 0 <= index < len(lines) and 0 <= self.start < self.end <= len(
+            lines[index]
+        )
+
+
+class TurnSpan(_Span):
+    turn_index: int
+
+
+class SentenceSpan(_Span):
+    sentence_index: int
+
+
+class DialogueItem(_Model):
+    card_id: UUID
+    kind: Literal["dialogue"]
+    turns: Annotated[list[Turn], Field(min_length=2, max_length=4)]
+    target_spans: Annotated[list[TurnSpan], Field(min_length=1)]
+    translation: Translation
+
+    @model_validator(mode="after")
+    def check_content(self) -> Self:
+        if sum(len(t.text) + len(t.speaker) for t in self.turns) > 1000:
+            raise ValueError("English content exceeds 1000 characters")
+        lines = [t.text for t in self.turns]
+        if not all(s.in_bounds(s.turn_index, lines) for s in self.target_spans):
+            raise ValueError("invalid turn span")
+        return self
+
+
+class SentencesItem(_Model):
+    card_id: UUID
+    kind: Literal["sentences"]
+    sentences: Annotated[
+        list[Annotated[English, AfterValidator(_sentence)]],
+        Field(min_length=1, max_length=4),
+    ]
+    target_spans: Annotated[list[SentenceSpan], Field(min_length=1)]
+    translation: Translation
+
+    @model_validator(mode="after")
+    def check_content(self) -> Self:
+        if not all(
+            s.in_bounds(s.sentence_index, self.sentences) for s in self.target_spans
+        ):
+            raise ValueError("invalid sentence span")
+        return self
+
+
+type Item = Annotated[DialogueItem | SentencesItem, Field(discriminator="kind")]
+type Failure = Literal[
+    "invalid_envelope", "missing_item", "invalid_item", "target_missing"
+]
+_ITEM = TypeAdapter(Item)
+_CARD_ID = TypeAdapter(UUID)
+
+
+class _Envelope[T](_Model):
+    items: list[T]
+
+
+class GenerationBatch(_Envelope[Item]):
+    items: Annotated[list[Item], Field(min_length=1, max_length=10)]
+
+
+def _normalize(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+
+def _find_span(lines: Sequence[str], term: str) -> tuple[int, int, int] | None:
+    # Search original code-point slices: normalization can compose or expand characters.
+    for index, line in enumerate(lines):
+        if line.isascii() and term not in _normalize(line):
+            continue
+        for start, char in enumerate(line):
+            if char.isspace():
+                continue
+            for end in range(start + 1, len(line) + 1):
+                if _normalize(line[start:end]) == term:
+                    return index, start, end
+    return None
+
+
+def _match_target(item: Item, term: str) -> Item | Failure:
+    term = _normalize(term)
+    if not term:
+        return "target_missing"
+    if isinstance(item, DialogueItem):
+        lines = [t.text for t in item.turns]
+        slices = [lines[s.turn_index][s.start : s.end] for s in item.target_spans]
+    else:
+        lines = item.sentences
+        slices = [lines[s.sentence_index][s.start : s.end] for s in item.target_spans]
+    if all(_normalize(part) == term for part in slices):
+        return item
+    match = _find_span(lines, term)
+    if match is None:
+        return "target_missing"
+    index, start, end = match
+    if isinstance(item, DialogueItem):
+        item.target_spans = [TurnSpan(turn_index=index, start=start, end=end)]
+    else:
+        item.target_spans = [SentenceSpan(sentence_index=index, start=start, end=end)]
+    return item
+
+
+def _reject_constant(value: str):
+    raise ValueError("non-JSON number")
+
+
+def validate_batch(
+    raw: str, cards: Sequence[RequestedCard]
+) -> dict[UUID, Item | Failure]:
+    """Return one result per requested UUID, in request order. First occurrence wins."""
+    terms = {card["card_id"]: card["term"] for card in cards}
+    try:
+        envelope = _Envelope[object].model_validate(
+            json.loads(raw, parse_constant=_reject_constant)
+        )
+    except (ValueError, RecursionError):
+        return dict.fromkeys(terms, "invalid_envelope")
+
+    results: dict[UUID, Item | Failure] = dict.fromkeys(terms, "missing_item")
+    for entry in envelope.items:
+        if not isinstance(entry, dict) or not isinstance(entry.get("card_id"), str):
+            continue
+        try:
+            card_id = _CARD_ID.validate_python(entry["card_id"])
+        except ValueError:
+            continue
+        if results.get(card_id) != "missing_item":
+            continue
+        try:
+            item = _ITEM.validate_python({**entry, "card_id": card_id})
+        except ValidationError:
+            results[card_id] = "invalid_item"
+        else:
+            results[card_id] = _match_target(item, terms[card_id])
+    return results
+
+
+def fallback_item(
+    card_id: UUID, example_sentence: str | None, example_translation: str | None
+) -> dict:
+    return {
+        "card_id": str(card_id),
+        "source": "fallback_example" if example_sentence else "fallback_term",
+        "kind": None,
+        "content": None,
+        "fallback": {
+            "example_sentence": example_sentence,
+            "example_translation": example_translation if example_sentence else None,
+        },
+    }
