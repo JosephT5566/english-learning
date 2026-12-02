@@ -1,12 +1,15 @@
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier, local
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
-from app import reviews
+from app import review_dialogue_routes, reviews
 from app.generation import GenerationFailure, GenerationResult
 from tests.integration.test_auth_and_authorization import (
     FIXTURE_CARD_ID as CARD,
@@ -185,7 +188,7 @@ def test_partial_validation_with_cache_and_private_data(
     }
     assert "untrusted data" in req.system and "IDs are keys" in req.system
     assert attack not in req.system and "private meaning" not in req.system
-    assert 0 < options["max_output_tokens"] < 8192
+    assert options["max_output_tokens"] == 2000
     assert usage(engine) == [(NOW.date(), 3)]
     assert len(cache_times(engine)) == 2
 
@@ -302,9 +305,6 @@ def test_quota_all_or_none_and_taipei_midnight(
 
 
 def test_last_slot_concurrent(api_client, provider, migrated_database_engine):
-    from concurrent.futures import ThreadPoolExecutor
-    from threading import Barrier
-
     engine = migrated_database_engine
     seed_quota(engine, 29)
     second = add_due(engine, "book")
@@ -441,3 +441,155 @@ def test_review_during_generation_does_not_cache_old_context(
     assert post(api_client, CARD).status_code == 200
     assert not cache_times(migrated_database_engine)
     assert usage(migrated_database_engine) == [(NOW.date(), 1)]
+
+
+def test_consent_lock_held_at_reservation(
+    api_client, provider, migrated_database_engine, monkeypatch
+):
+    reserve = review_dialogue_routes.reserve_quota
+    withdrawal = []
+
+    def attempt_withdrawal(session, owner_id, day, count):
+        try:
+            with migrated_database_engine.begin() as conn:
+                conn.exec_driver_sql("SET LOCAL lock_timeout = '250ms'")
+                conn.execute(
+                    text("UPDATE users SET genai_consent_at = NULL WHERE id = :owner"),
+                    {"owner": owner_id},
+                )
+        except OperationalError as exc:
+            assert exc.orig.sqlstate == "55P03"  # lock_not_available
+            withdrawal.append("blocked")
+        else:
+            withdrawal.append("committed")
+        return reserve(session, owner_id, day, count)
+
+    monkeypatch.setattr(review_dialogue_routes, "reserve_quota", attempt_withdrawal)
+    output(provider, sentence())
+    post(api_client, CARD).raise_for_status()
+    assert withdrawal == ["blocked"]
+    assert len(provider.calls) == 1
+
+
+def test_persistence_cleanup_rolls_back_with_insert(
+    api_client, provider, migrated_database_engine
+):
+    engine = migrated_database_engine
+    _, other = create_owned_card(engine)
+    foreign = insert_cache_row(engine, other, invalidated_at=NOW)
+    before = insert_cache_row(engine, CARD, invalidated_at=NOW)
+    during = []
+
+    def inject_failure():
+        during.append(insert_cache_row(engine, CARD, invalidated_at=NOW))
+        with engine.begin() as conn:
+            # Fail the insert only if its transaction already cleaned the stale row.
+            conn.exec_driver_sql("""
+                CREATE FUNCTION fail_after_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM review_dialogue_cache
+                                   WHERE owner_id = NEW.owner_id AND invalidated_at IS NOT NULL) THEN
+                        RAISE check_violation;
+                    END IF;
+                    RETURN NEW;
+                END $$;
+                CREATE TRIGGER fail_insert BEFORE INSERT ON review_dialogue_cache
+                FOR EACH ROW EXECUTE FUNCTION fail_after_cleanup()
+            """)
+
+    provider.check = inject_failure
+    output(provider, sentence())
+    response = post(api_client, CARD)
+    assert response.status_code == 422
+    assert before not in cache_times(engine)
+    assert set(cache_times(engine)) == {foreign, *during}
+    assert usage(engine) == [(NOW.date(), 1)]
+
+
+def test_overlapping_retries_return_winning_row(
+    api_client, provider, migrated_database_engine, monkeypatch
+):
+    barrier = Barrier(2)
+    clock = local()
+    monkeypatch.setattr(reviews, "review_clock", lambda: getattr(clock, "now", NOW))
+
+    def generate(request, **options):
+        index = barrier.wait(timeout=5)
+        clock.now = NOW + timedelta(minutes=index)
+        item = {**sentence(), "translation": ["巧合。", "機緣。"][index]}
+        return GenerationResult(text=json.dumps({"items": [item]}))
+
+    monkeypatch.setattr(provider, "generate", generate)
+    with ThreadPoolExecutor(2) as pool:
+        items = list(
+            pool.map(lambda _: post(api_client, CARD).json()["items"][0], range(2))
+        )
+    hit = post(api_client, CARD).json()["items"][0]
+    assert sorted(item["source"] for item in items) == ["cached", "generated"]
+    assert all({**item, "source": "cached"} == hit for item in items)
+    assert len(cache_times(migrated_database_engine)) == 1
+    # Both requests reserved and sent the card before either had a cache hit.
+    assert usage(migrated_database_engine) == [(NOW.date(), 2)]
+
+
+def test_deleted_card_falls_back_during_generation(
+    api_client, provider, migrated_database_engine
+):
+    engine = migrated_database_engine
+    deleted = add_due(engine, "book")
+
+    def delete_card():
+        with engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM review_states WHERE card_id = :id"), {"id": deleted}
+            )
+            conn.execute(
+                text("DELETE FROM learning_cards WHERE id = :id"), {"id": deleted}
+            )
+
+    provider.check = delete_card
+    output(provider, sentence(), sentence(deleted, "book"))
+    response = post(api_client, deleted, CARD)
+    with engine.connect() as conn:
+        assert (
+            conn.scalar(
+                text("SELECT count(*) FROM learning_cards WHERE id = :id"),
+                {"id": deleted},
+            )
+            == 0
+        )
+    assert response.status_code == 200
+    assert [item["source"] for item in response.json()["items"]] == [
+        "fallback_term",
+        "generated",
+    ]
+    assert post(api_client, CARD).json()["items"][0]["source"] == "cached"
+    assert usage(engine) == [(NOW.date(), 2)]
+
+
+@pytest.mark.parametrize("truncated,limit", [(False, 8192), (True, 1500)])
+def test_ten_card_batch(
+    api_client, provider, migrated_database_engine, truncated, limit
+):
+    engine = migrated_database_engine
+    api_client.app.state.settings = api_client.app.state.settings.model_copy(
+        update={"generation_max_output_tokens": limit}
+    )
+    cards = [add_due(engine, "book" + str(i)) for i in range(10)]
+    if truncated:
+        provider.outcome = GenerationFailure("truncated_output")
+    else:
+        output(
+            provider,
+            *(sentence(cards[i], "book" + str(i)) for i in reversed(range(10))),
+        )
+    body = post(api_client, *cards).json()
+    assert body["code"] == ("generation_failed" if truncated else None)
+    assert [item["card_id"] for item in body["items"]] == cards
+    assert [item["source"] for item in body["items"]] == [
+        "fallback_term" if truncated else "generated"
+    ] * 10
+    assert usage(engine) == [(NOW.date(), 10)]
+    ((request, options),) = provider.calls
+    assert options["max_output_tokens"] == min(2000, limit)
+    assert "2-3 short lines" in request.system

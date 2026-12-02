@@ -1142,7 +1142,13 @@ tables and inherit the existing runtime DML grants.
 Each owner can send up to 30 uncached cards per Asia/Taipei day. The API reserves the
 whole batch in one conditional upsert and commits before the model call. Provider failures
 and rejected items still count. Cache hits cost no quota. Missing model or project settings
-disable the endpoint before any cache read. The endpoint caps output at 2,000 tokens or the
+return 503 `generation_not_configured` before cache lookup or cleanup. The endpoint caps output at 2,000 tokens or the
 configured maximum, whichever is lower. The 2,000-token budget is an unmeasured estimate.
 Before persisting validated content, the API rechecks consent under the shared user lock.
+The initial consent lock covers owner-scoped cleanup, cache lookup and quota reservation.
+The persistence transaction repeats cleanup before inserting validated items.
 Withdrawal deletes the owner's dialogue cache in the consent transaction and retains usage.
+
+Known limitation: overlapping retries that both miss the cache can each dispatch and charge
+quota. Both return the winning cache row. In-flight deduplication would require a lock or
+pending-row design and is deferred to a maintainer decision.

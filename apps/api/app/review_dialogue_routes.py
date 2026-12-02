@@ -91,7 +91,7 @@ Use the exact English term at least once. Choose dialogue for natural conversati
 or sentences for written or abstract usage (1-4 complete original sentences with terminal punctuation).
 Never quote or paraphrase actual film or TV lines, lyrics or famous quotations, or claim attribution.
 Use at most 20 characters per speaker, 240 per line, 1000 total English characters per card.
-Provide a Taiwan Traditional Chinese translation (at most 1000 characters).
+Aim for 2-3 short lines of English per card and a concise Taiwan Traditional Chinese translation (at most 1000 characters).
 For dialogue include only turns and turn_index; for sentences include only sentences and sentence_index.
 Include target_spans with zero-based line indices and half-open Unicode code point offsets start and end for the term."""
 
@@ -136,22 +136,24 @@ def eligible_cards(session, owner_id, card_ids, now):
     return {row["card_id"]: row for row in rows}
 
 
-def cached_contexts(session, owner_id, card_ids, now):
-    params = {"owner": owner_id, "ids": card_ids, "now": now, "version": PROMPT_VERSION}
+def clean_stale_contexts(session, owner_id, now):
     session.execute(
         text("""
         DELETE FROM review_dialogue_cache WHERE owner_id = :owner
           AND (expires_at <= :now OR invalidated_at IS NOT NULL)
     """),
-        params,
+        {"owner": owner_id, "now": now},
     )
+
+
+def cached_contexts(session, owner_id, card_ids, now):
     rows = session.execute(
         text("""
         SELECT card_id, payload, generated_at FROM review_dialogue_cache
         WHERE owner_id = :owner AND card_id = ANY(:ids) AND prompt_version = :version
           AND invalidated_at IS NULL AND expires_at > :now
     """),
-        params,
+        {"owner": owner_id, "ids": card_ids, "now": now, "version": PROMPT_VERSION},
     )
     return {
         row.card_id: ReviewContext(
@@ -203,6 +205,7 @@ def assemble_response(card_ids, cards, contexts, code):
 
 def store_generated(session, owner_id, cards, validated, model):
     generated_at = reviews.review_clock()
+    clean_stale_contexts(session, owner_id, generated_at)
     contexts = {}
     for card_id in sorted(validated):
         item = validated[card_id]
@@ -214,8 +217,9 @@ def store_generated(session, owner_id, cards, validated, model):
             text("""
             INSERT INTO review_dialogue_cache
                 (owner_id, card_id, prompt_version, model, payload, generated_at, expires_at)
-            VALUES (:owner, :card, :version, :model, CAST(:payload AS jsonb),
-                    :generated, CAST(:generated AS timestamptz) + interval '7 days')
+            SELECT owner_id, id, :version, :model, CAST(:payload AS jsonb),
+                   :generated, CAST(:generated AS timestamptz) + interval '7 days'
+            FROM learning_cards WHERE owner_id = :owner AND id = :card
             ON CONFLICT (owner_id, card_id, prompt_version) WHERE invalidated_at IS NULL DO NOTHING
             RETURNING id
         """),
@@ -228,22 +232,25 @@ def store_generated(session, owner_id, cards, validated, model):
                 "generated": generated_at,
             },
         ).scalar_one_or_none()
-        if cache_id is not None:
-            # The FK insert now holds the card key against the rating transaction's
-            # FOR UPDATE. A fresh snapshot sees any rating that committed first.
-            session.execute(
-                text("""
-                DELETE FROM review_dialogue_cache AS cache USING review_states AS state
-                WHERE cache.id = :id AND cache.owner_id = :owner
-                  AND (state.card_id, state.owner_id) = (cache.card_id, cache.owner_id)
-                  AND state.version <> :review_version
-            """),
-                {
-                    "id": cache_id,
-                    "owner": owner_id,
-                    "review_version": cards[card_id]["review_version"],
-                },
-            )
+        if cache_id is None:
+            # A concurrent insert supplies the winner. A deleted card has no row.
+            contexts.update(cached_contexts(session, owner_id, [card_id], generated_at))
+            continue
+        # The FK insert now holds the card key against the rating transaction's
+        # FOR UPDATE. A fresh snapshot sees any rating that committed first.
+        session.execute(
+            text("""
+            DELETE FROM review_dialogue_cache AS cache USING review_states AS state
+            WHERE cache.id = :id AND cache.owner_id = :owner
+              AND (state.card_id, state.owner_id) = (cache.card_id, cache.owner_id)
+              AND state.version <> :review_version
+        """),
+            {
+                "id": cache_id,
+                "owner": owner_id,
+                "review_version": cards[card_id]["review_version"],
+            },
+        )
         contexts[card_id] = ReviewContext(
             card_id=card_id,
             source="generated",
@@ -266,7 +273,6 @@ def review_dialogues(
     ids = payload.card_ids
     cards = eligible_cards(session, user.id, ids, now)
     require_genai_consent(session, user.id)
-    session.commit()
     settings = request.app.state.settings
     if not settings.generation_model or not settings.vertex_project_id:
         raise ApiError(
@@ -275,6 +281,7 @@ def review_dialogues(
             message="Card generation is not configured.",
         )
 
+    clean_stale_contexts(session, user.id, now)
     contexts = cached_contexts(session, user.id, ids, now)
     misses = [cards[card_id] for card_id in ids if card_id not in contexts]
     if not misses:
@@ -283,11 +290,12 @@ def review_dialogues(
         session, user.id, now.astimezone(reviews.TAIPEI).date(), len(misses)
     ):
         return assemble_response(ids, cards, contexts, "dialogue_quota_exceeded")
+    batch = generation_request(misses)
     session.commit()
 
     try:
         result = request.app.state.generation_provider.generate(
-            generation_request(misses),
+            batch,
             model=settings.generation_model,
             project=settings.vertex_project_id,
             location=settings.effective_generation_location,

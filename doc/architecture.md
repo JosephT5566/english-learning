@@ -264,7 +264,8 @@ Vertex project (503). The API batches all seven-day cache misses in one generati
 
 The response returns `prompt_version`, a nullable `code` and `items` in request order.
 Each item carries its own `generated_on` (Asia/Taipei date, null for fallback), since a
-batch can mix generation dates. Valid items carry `kind` and `content`. Rejected items
+batch can mix generation dates. Omitting the envelope-level `generated_on` deliberately
+deviates from the spec example and awaits maintainer confirmation. Valid items carry `kind` and `content`. Rejected items
 fall back to the saved example and translation, or to the term when no example exists.
 Quota exhaustion and whole-batch generation failures return 200 with
 `dialogue_quota_exceeded` or `generation_failed` and preserve cache hits.
