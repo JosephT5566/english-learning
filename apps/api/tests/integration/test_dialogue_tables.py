@@ -37,6 +37,7 @@ def test_cache_constraints_and_card_delete(migrated_database_engine):
     owner, card = create_owned_card(engine)
     cache = Table("review_dialogue_cache", MetaData(), autoload_with=engine)
     generated = datetime(2026, 12, 2, tzinfo=UTC)
+    expires = generated + timedelta(days=7)
     entry = cache.insert().values(
         owner_id=owner,
         card_id=card,
@@ -44,14 +45,17 @@ def test_cache_constraints_and_card_delete(migrated_database_engine):
         model="test",
         payload={},
         generated_at=generated,
-        expires_at=generated + timedelta(days=7),
+        expires_at=expires,
     )
     assert_integrity_error(
         engine, entry.values(owner_id=insert_user(engine)), sqlstate="23503"
     )
-    assert_integrity_error(
-        engine, entry.values(expires_at=generated + timedelta(days=8)), sqlstate="23514"
-    )
+    for offset in (-1, 1):
+        assert_integrity_error(
+            engine,
+            entry.values(expires_at=expires + timedelta(microseconds=offset)),
+            sqlstate="23514",
+        )
     with engine.begin() as conn:
         conn.execute(entry)
     assert_integrity_error(engine, entry, sqlstate="23505")
