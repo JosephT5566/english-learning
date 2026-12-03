@@ -107,8 +107,11 @@ export function boldSegments(text: string, spans: readonly Span[]): Segment[] {
 export function exampleSegments(text: string, term: string): Segment[] {
   if (!term.trim()) return plain(text);
   const literal = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // A boundary inside a contraction can fall on either side of its apostrophe.
+  const afterApostrophe = String.raw`(?<=\p{L}['’])(?=\p{L})`;
+  const beforeApostrophe = String.raw`(?<=\p{L})(?=['’]\p{L})`;
   const pattern = new RegExp(
-    `(?<![\\p{L}\\p{M}\\p{N}_])(${literal})(?![\\p{L}\\p{M}\\p{N}_])`,
+    `(?<![\\p{L}\\p{M}\\p{N}_])(?!${afterApostrophe})(${literal})(?!${beforeApostrophe})(?![\\p{L}\\p{M}\\p{N}_])`,
     "giu",
   );
   return text
@@ -143,6 +146,7 @@ export function contextFaces(
   ) {
     if (
       context.kind === "dialogue" &&
+      !("sentences" in content) &&
       "turns" in content &&
       Array.isArray(content.turns) &&
       content.turns.length >= 2 &&
@@ -151,19 +155,27 @@ export function contextFaces(
         (turn) => hasText(turn?.speaker) && hasText(turn.text),
       )
     ) {
-      content.turns.forEach((turn, i) =>
-        front.push({
-          speaker: i % 2 === 0 ? "A" : "B",
-          segments: boldSegments(
-            turn.text,
-            content.target_spans.filter((span) => span?.turn_index === i),
-          ),
-        }),
+      const speakers = new Set(
+        content.turns.map((turn) => turn.speaker.trim()),
       );
+      const firstSpeaker = content.turns[0].speaker.trim();
+      if (speakers.size <= 2)
+        content.turns.forEach((turn, i) =>
+          front.push({
+            speaker: turn.speaker.trim() === firstSpeaker ? "A" : "B",
+            segments: boldSegments(
+              turn.text,
+              content.target_spans.filter((span) => span?.turn_index === i),
+            ),
+          }),
+        );
     } else if (
       context.kind === "sentences" &&
+      !("turns" in content) &&
       "sentences" in content &&
       Array.isArray(content.sentences) &&
+      content.sentences.length >= 1 &&
+      content.sentences.length <= 4 &&
       content.sentences.every(hasText)
     ) {
       content.sentences.forEach((text, i) =>
@@ -176,7 +188,10 @@ export function contextFaces(
       );
     }
     if (front.length) {
-      const lines = content.translation.split(/\r?\n/);
+      const lines = content.translation
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
       return {
         front,
         back: lines.map((line, i) => ({

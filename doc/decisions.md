@@ -1183,8 +1183,12 @@ measures the budget.
 ## 2026-12-03: Option A review card faces (#123, PR 4)
 
 Owned review enables the `SwipeCards` flag `contextual` (default false). Its optional
-`contexts` record is keyed by card ID. Dialogue uses A/B bubbles, sentences use
-paragraphs, and the back pairs the meaning with the translation. An absent or
+`contexts` record is keyed by card ID. Dialogue requires 2–4 turns with named speakers. The first distinct
+speaker gets label A and the second gets B on both faces. A third speaker makes
+the context malformed. Sentences require 1–4 entries. Content with both keys is
+malformed. The back shows the meaning and translation. Translation lines are
+trimmed and blank lines dropped. Dialogue translations use bubbles when the
+remaining line count matches the turn count. Other translations use paragraphs. An absent or
 malformed context uses the saved example and its translation, or the term when
 there is no example. The optional `contextState` controls the front hint:
 `fallback` (default) identifies a saved example, `loading` adds a non-blocking

@@ -27,6 +27,19 @@ describe("context emphasis", () => {
       { text: "hello", bold: false },
     ]);
   });
+  it.each(["'", "’"])(
+    "keeps %s between letters inside the word",
+    (apostrophe) => {
+      const text = `can${apostrophe}t you${apostrophe}can ${apostrophe}can${apostrophe} don't catch up café`;
+      for (const term of ["can", "don't", "catch up", "café"]) {
+        expect(
+          exampleSegments(text, term)
+            .filter((segment) => segment.bold)
+            .map((segment) => segment.text),
+        ).toEqual([term]);
+      }
+    },
+  );
   it("matches literal whole terms ignoring case", () => {
     expect(
       exampleSegments("C++ and c++! XC++ c++x", "c++")

@@ -355,7 +355,7 @@ it("keeps the revealed card viewable but blocks grading after session expiry", a
   expect(surface).not.toHaveAttribute("data-removed");
 });
 
-const dialogue: ReviewContext = {
+const dialogue = {
   card_id: card.id,
   kind: "dialogue",
   source: "generated",
@@ -369,7 +369,7 @@ const dialogue: ReviewContext = {
     target_spans: [{ turn_index: 1, start: 5, end: 14 }],
     translation: "準備好了嗎？\n保持韌性。",
   },
-};
+} satisfies ReviewContext;
 function scene(
   context?: ReviewContext,
   overrides: Partial<StudyCard> = {},
@@ -427,10 +427,49 @@ describe("contextual faces", () => {
       [...back.querySelectorAll(".bubble")].map((el) => el.textContent?.trim()),
     ).toEqual(["A 準備好了嗎？", "B 保持韌性。"]);
   });
+  it("keeps each speaker's first label on both faces", () => {
+    const { front, back } = scene({
+      ...dialogue,
+      content: {
+        turns: [
+          { speaker: "Sam", text: "Ready?" },
+          { speaker: "Sam", text: "Let's go." },
+          { speaker: "Alex", text: "Okay." },
+        ],
+        translation: "好了嗎？\n走吧。\n好。",
+        target_spans: [],
+      },
+    });
+    for (const face of [front, back]) {
+      expect(
+        [...face.querySelectorAll(".bubble span")].map((el) =>
+          el.textContent.trim(),
+        ),
+      ).toEqual(["A", "A", "B"]);
+    }
+  });
+  it.each([
+    ["One.\n", ".sentence", ["One."]],
+    [" One. \n  \n Two. ", ".bubble", ["A One.", "B Two."]],
+  ] as const)(
+    "ignores blank translation lines in %j",
+    (translation, selector, expected) => {
+      const { back } = scene({
+        ...dialogue,
+        content: { ...dialogue.content, translation },
+      });
+      expect(
+        [...back.querySelectorAll(selector)].map((el) => el.textContent),
+      ).toEqual(expected);
+      expect(back.querySelectorAll("[lang='zh-Hant'] p")).toHaveLength(
+        expected.length,
+      );
+    },
+  );
   it("leaves unpaired translation lines as paragraphs", () => {
     const { back } = scene({
       ...dialogue,
-      content: { ...dialogue.content!, translation: "整段翻譯。" },
+      content: { ...dialogue.content, translation: "整段翻譯。" },
     });
     expect(back.querySelector("p")).toHaveTextContent("整段翻譯。");
     expect(back.querySelector(".bubble")).toBeNull();
@@ -452,6 +491,30 @@ describe("contextual faces", () => {
     expect(back.querySelector(".bubble")).toBeNull();
   });
   it.each([
+    {
+      ...dialogue,
+      content: {
+        ...dialogue.content,
+        turns: ["Sam", "Alex", "Kim"].map((speaker) => ({
+          speaker,
+          text: "Hello.",
+        })),
+      },
+    },
+    {
+      ...dialogue,
+      kind: "sentences" as const,
+      content: {
+        sentences: Array(5).fill("Hello."),
+        target_spans: [],
+        translation: "你好。",
+      },
+    },
+    ...(["dialogue", "sentences"] as const).map((kind) => ({
+      ...dialogue,
+      kind,
+      content: { ...dialogue.content, sentences: ["Hello."] },
+    })),
     undefined,
     { ...dialogue, kind: "unknown" } as unknown as ReviewContext,
     {
