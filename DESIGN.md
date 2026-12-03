@@ -253,7 +253,9 @@ with a filled selected item inside a pale bordered shell.
 The review card is the signature interaction. It centers one learning prompt, keeps metadata in
 small chips, flips in `0.35s`, and only allows the answer gesture after the back is visible. A
 physical swipe or button press moves the card out while rose and emerald answer states supply clear,
-temporary feedback.
+temporary feedback. Owned contextual faces use labelled A/B bubbles for dialogue and left-aligned
+paragraphs for sentences, with bold targets and a small, muted AI attribution under generated or cached scenes.
+The back places the English term above the Chinese meaning and groups the saved card details there.
 
 ## Do's and Don'ts
 

@@ -1,7 +1,9 @@
 <svelte:options runes={true} />
 
 <script lang="ts">
-	import type { ReviewDecision } from '$lib/api/contracts';
+	import ContextFace from '$lib/components/ContextFace.svelte';
+	import { contextFaces } from '$lib/review/presentation';
+	import type { ReviewContext, ReviewDecision } from '$lib/api/contracts';
 	import type { CardAnswer, StudyCard } from '$lib/review/presentation';
 	import type { StudyDirection } from '$lib/types';
 	import { canAnswerCard } from '$lib/review/interaction';
@@ -18,12 +20,18 @@
 		onAnswer,
 		onComplete,
 		answerDisabled = false,
+		contextual = false,
+		contexts = {},
+		contextState = 'fallback',
 	}: {
 		wordList?: readonly StudyCard[];
 		studyDirection?: StudyDirection;
 		onAnswer?: (answer: CardAnswer) => void;
 		onComplete?: () => void;
 		answerDisabled?: boolean;
+		contextual?: boolean;
+		contexts?: Readonly<Record<string, ReviewContext | undefined>>;
+		contextState?: 'loading' | 'ready' | 'fallback';
 	} = $props();
 
 	let root: HTMLDivElement | undefined = $state(); // .swipe
@@ -575,11 +583,11 @@
 			</span>
 		</div>
 	{:else}
-		<div class="review-guidance" id="review-guidance">
+		<div class="review-guidance sr-only" id="review-guidance">
 			<p>
 				{isTopCardBack
 					? 'Choose how well you remembered it.'
-					: 'Flip the card to reveal the answer.'}
+					: contextual ? 'Think of the meaning first, then flip.' : 'Flip the card to reveal the answer.'}
 			</p>
 			<span>{isTopCardBack ? 'Swipe or press 1–4' : 'Click, tap, or press Enter'}</span>
 		</div>
@@ -599,17 +607,43 @@
 			</span>
 		</div>
 
+		{#snippet labels(f: FrontFace)}
+			{#if f.chips?.length}
+				<div class="chips">
+					{#each f.chips as chip, idx (idx)}
+						<span
+							class={classNames('chip', idx === 0 ? 'bg-orange-200' : 'bg-gray-100')}
+							>{chip}</span
+						>
+					{/each}
+				</div>
+			{/if}
+			{#if f.tags?.length}
+				<div class="chips mt-2">
+					{#each f.tags as tag, idx (idx)}
+						<span class={classNames('chip', 'bg-gray-100')}>{tag}</span>
+					{/each}
+				</div>
+			{/if}
+		{/snippet}
+
 		<div class="swipe--cards" bind:this={cardsWrap}>
 			{#each wordList as c, i (`${c.id ?? 'no-id'}-${i}`)}
-				{@const f = faceFront(c, studyDirection) as FrontFace}
-				{@const b = faceBack(c, studyDirection) as BackFace}
+				{@const context = contextual ? contexts[c.id] : undefined}
+				{@const faces = contextual ? contextFaces(c, context) : null}
+				{@const direction = contextual ? 'EN_ZH' : studyDirection}
+				{@const f = faceFront(c, direction)}
+				{@const b = faceBack(c, direction)}
+				{@const description = contextual
+					? `review-guidance review-face-${i}-${isTopCardBack ? 'back' : 'front'}`
+					: 'review-guidance'}
 				<div
 					class="swipe--card rounded-2xl"
 					role="button"
 					tabindex={i === currentWordIndex ? 0 : -1}
 					aria-label={`${isTopCardBack && i === currentWordIndex ? 'Answer' : 'Question'} card for ${f.title}`}
 					aria-expanded={i === currentWordIndex ? isTopCardBack : false}
-					aria-describedby={i === currentWordIndex ? 'review-guidance' : undefined}
+					aria-describedby={i === currentWordIndex ? description : undefined}
 					aria-keyshortcuts="Enter Space 1 2 3 4"
 					aria-hidden={i !== currentWordIndex}
 					onkeydown={(event) => handleCardKeydown(event, i)}
@@ -617,33 +651,40 @@
 					<!-- 3D flip container -->
 					<div class="card-inner">
 						<!-- FRONT -->
-						<div class="card-face card-front bg-white p-2 pb-10">
-							{#if f.chips?.length}
-								<div class="chips">
-									{#each f.chips as chip, idx (idx)}
-										<span
-											class={classNames('chip', idx === 0 ? 'bg-orange-200' : 'bg-gray-100')}
-											>{chip}</span
-										>
-									{/each}
-								</div>
+						<div
+							id={contextual ? `review-face-${i}-front` : undefined}
+							class="card-face card-front bg-white p-2 pb-10"
+						>
+							{#if !contextual}{@render labels(f)}{/if}
+							{#if faces}
+								<ContextFace lines={faces.front} />
+							{:else}
+								<h2 class="headline">{f.title}</h2>
+								{#if f.phonics}<div class="hint">{f.phonics}</div>{/if}
 							{/if}
-							{#if f.tags?.length}
-								<div class="chips mt-2">
-									{#each f.tags as tag, idx (idx)}
-										<span class={classNames('chip', 'bg-gray-100')}>{tag}</span>
-									{/each}
+							{#if contextual && contextState === 'loading' && (!faces || faces.savedExample)}
+								<div class="text-center text-xs text-slate-600" role="status">
+									<span aria-hidden="true" class="mr-1 inline-block size-3 rounded-full border-2 border-slate-300 border-t-slate-600 motion-safe:animate-spin"></span>Preparing a new scene…
+									<p>You can flip the card while this loads.</p>
 								</div>
+							{:else if contextState === 'ready' && faces && !faces.savedExample && (context?.source === 'generated' || context?.source === 'cached')}
+								<p class="text-center text-xs text-slate-600">
+									AI-generated{context.generated_on ? ' · ' + new Date(context.generated_on + 'T00:00:00').toLocaleDateString('zh-TW') : ''}
+								</p>
+							{:else if faces?.savedExample && contextState === 'fallback'}
+								<p class="text-center text-xs text-slate-600">Using the example already on this card.</p>
 							{/if}
-							<h2 class="headline">{f.title}</h2>
-							{#if f.phonics}<div class="hint">{f.phonics}</div>{/if}
-							{#if f.lessonDate}
+							{#if !contextual && f.lessonDate}
 								<div class="lesson-date chip bg-gray-100">{f.lessonDate}</div>
 							{/if}
 						</div>
 
 						<!-- BACK -->
-						<div class="card-face card-back bg-slate-300 px-4 py-10">
+						<div
+							id={contextual ? `review-face-${i}-back` : undefined}
+							class="card-face card-back bg-slate-300 px-4 py-10"
+							class:dated-contextual-back={contextual && b.lessonDate}
+						>
 							{#if b.supplementary}
 								<button
 									class={classNames(
@@ -678,27 +719,43 @@
 								</button>
 							{/if}
 
-							<h2 class="headline">{b.title}</h2>
-							{#if b.head}<div class="ipa">{b.head}</div>{/if}
-							{#if b.subtitle}<div class="subtitle">{b.subtitle}</div>{/if}
-							{#if f.lessonDate}
-								<div class="lesson-date chip bg-gray-100">{f.lessonDate}</div>
+							{#snippet backContent()}
+								{#if contextual}
+									{@render labels(f)}
+									<header class="text-center font-sans text-base [overflow-wrap:anywhere]">
+										{c.term}
+										<h2 class="headline">{b.title}</h2>
+									</header>
+								{:else}
+									<h2 class="headline">{b.title}</h2>
+								{/if}
+								{#if contextual && f.phonics}<div class="ipa">{f.phonics}</div>
+								{:else if b.head}<div class="ipa">{b.head}</div>{/if}
+								{#if b.subtitle}<div class="subtitle">{b.subtitle}</div>{/if}
+								{#if b.example}<p class="example">{b.example}</p>{/if}
+								<div class="rows">
+									{#if b.syns.length}
+										<div class="row">
+											<span>Syn</span>
+											{#each b.syns as s, idx (idx)}<span class="pill">{s}</span>{/each}
+										</div>
+									{/if}
+									{#if b.ants.length}
+										<div class="row">
+											<span>Ant</span>
+											{#each b.ants as a, idx (idx)}<span class="pill">{a}</span>{/each}
+										</div>
+									{/if}
+								</div>
+							{/snippet}
+							{#if contextual && b.lessonDate}
+								<div class="back-content">{@render backContent()}</div>
+							{:else}
+								{@render backContent()}
 							{/if}
-							{#if b.example}<p class="example">{b.example}</p>{/if}
-							<div class="rows">
-								{#if b.syns.length}
-									<div class="row">
-										<span>Syn</span>
-										{#each b.syns as s, idx (idx)}<span class="pill">{s}</span>{/each}
-									</div>
-								{/if}
-								{#if b.ants.length}
-									<div class="row">
-										<span>Ant</span>
-										{#each b.ants as a, idx (idx)}<span class="pill">{a}</span>{/each}
-									</div>
-								{/if}
-							</div>
+							{#if b.lessonDate}
+								<div class="lesson-date chip bg-gray-100">{b.lessonDate}</div>
+							{/if}
 						</div>
 					</div>
 				</div>
@@ -759,21 +816,6 @@
 		white-space: nowrap;
 		border: 0;
 	}
-	.review-guidance {
-		text-align: center;
-		color: #334155;
-		line-height: 1.35;
-		padding-bottom: 40px;
-	}
-	.review-guidance p {
-		font-weight: 700;
-	}
-	.review-guidance span {
-		display: block;
-		margin-top: 2px;
-		font-size: 0.8rem;
-		color: #64748b;
-	}
 	.swipe--status {
 		position: absolute;
 		top: 50%;
@@ -794,7 +836,7 @@
 		min-height: 0;
 		flex: 1;
 		max-height: min(500px, 112.5vw);
-		margin-top: 24px;
+		margin-top: 8px;
 		display: flex;
 		position: relative;
 		justify-content: center;
@@ -893,6 +935,21 @@
 		display: flex;
 		gap: 6px;
 		flex-wrap: wrap;
+	}
+	.dated-contextual-back {
+		overflow: hidden;
+	}
+	.back-content {
+		width: 100%;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: inherit;
+	}
+	.back-content > :global(*) {
+		flex-shrink: 0;
 	}
 	.chips {
 		display: flex;

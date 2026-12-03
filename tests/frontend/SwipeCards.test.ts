@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 
 import SwipeCards from "$lib/components/SwipeCards.svelte";
-import type { DueCard } from "$lib/api/contracts";
+import type { DueCard, ReviewContext } from "$lib/api/contracts";
 import {
   toOwnedStudyCard,
   toPublicStudyCard,
@@ -353,4 +353,237 @@ it("keeps the revealed card viewable but blocks grading after session expiry", a
   expect(onAnswer).not.toHaveBeenCalled();
   expect(surface).toHaveAttribute("aria-expanded", "true");
   expect(surface).not.toHaveAttribute("data-removed");
+});
+
+const dialogue = {
+  card_id: card.id,
+  kind: "dialogue",
+  source: "generated",
+  generated_on: null,
+  fallback: null,
+  content: {
+    turns: [
+      { speaker: "A", text: "Ready?" },
+      { speaker: "B", text: "Stay resilient." },
+    ],
+    target_spans: [{ turn_index: 1, start: 5, end: 14 }],
+    translation: "準備好了嗎？\n保持韌性。",
+  },
+} satisfies ReviewContext;
+function scene(
+  context?: ReviewContext,
+  overrides: Partial<StudyCard> = {},
+  contextState: "ready" | "fallback" | "loading" = "fallback",
+) {
+  const view = render(SwipeCards, {
+    contextual: true,
+    contextState,
+    wordList: [
+      {
+        ...toOwnedStudyCard(card),
+        example_translation: "這個服務有韌性。",
+        ...overrides,
+      },
+    ],
+    contexts: context ? { [card.id]: context } : {},
+  });
+  return {
+    ...view,
+    front: view.container.querySelector(".card-front")!,
+    back: view.container.querySelector(".card-back")!,
+  };
+}
+describe("contextual faces", () => {
+  it("keeps the default card DOM when contextual is false", async () => {
+    const view = render(SwipeCards, { wordList: [toOwnedStudyCard(card)] });
+    const before = view.container.innerHTML;
+    expect(view.container.querySelector(".card-front h2")).toHaveTextContent(
+      card.term,
+    );
+    expect(
+      view.container.querySelector(".card-back .example"),
+    ).toHaveTextContent(card.example_sentence!);
+    await view.rerender({
+      contextual: false,
+      contexts: { [card.id]: dialogue },
+    });
+    expect(view.container.innerHTML).toBe(before);
+  });
+  it("flips a labelled dialogue to the saved English-to-Chinese answer", async () => {
+    const { front, back, container } = scene(
+      {
+        ...dialogue,
+        generated_on: "2026-12-03",
+      },
+      {},
+      "ready",
+    );
+    expect(front.querySelector("strong")).toHaveTextContent("resilient");
+    expect(front.querySelector(".chips, .lesson-date")).toBeNull();
+    expect(front).toHaveTextContent("AI-generated · 2026/12/3");
+    expect(
+      [...front.querySelectorAll(".bubble")].map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).toEqual(["A Ready?", "B Stay resilient."]);
+    const grade = screen.getByRole("button", { name: "Knew it" });
+    expect(grade).toBeDisabled();
+    await fireEvent.click(container.querySelector(".swipe--card")!);
+    expect(grade).toBeEnabled();
+    expect(back.querySelector("h2")).toHaveTextContent(card.meaning);
+    expect(back.querySelectorAll("h2")).toHaveLength(1);
+    expect(back.querySelector("header")).toHaveTextContent(
+      /^resilient\s*有復原力的$/,
+    );
+    expect(back.querySelector(".ipa")).toHaveTextContent(card.pronunciation!);
+    expect(back.querySelector(".subtitle")).toHaveTextContent(
+      card.target_language_definition!,
+    );
+    expect(back.querySelector(".example")).toHaveTextContent(
+      card.example_sentence!,
+    );
+    expect(
+      [...back.querySelectorAll(".chips .chip")].map((el) => el.textContent),
+    ).toEqual(["adjective", "backend"]);
+    const lessonDate = back.querySelector(".lesson-date");
+    expect(lessonDate).not.toHaveClass("contextual-date");
+    expect(lessonDate).toHaveTextContent(
+      new Date(card.learned_on!).toLocaleDateString("zh-TW"),
+    );
+    expect(back.querySelector(".rows")).toHaveTextContent(
+      /Syn.*robust.*Ant.*fragile/,
+    );
+    expect(back.querySelector(".bubble")).toBeNull();
+    for (const translation of [
+      "準備好了嗎？",
+      "保持韌性。",
+      "這個服務有韌性。",
+    ]) {
+      expect(back).not.toHaveTextContent(translation);
+    }
+  });
+  it("labels cached content with no generation date", () => {
+    const { front } = scene({ ...dialogue, source: "cached" }, {}, "ready");
+    expect(front).toHaveTextContent(/AI-generated$/);
+  });
+  it.each(["loading", "fallback"] as const)(
+    "omits stale attribution while %s",
+    (state) => {
+      const { front } = scene(
+        { ...dialogue, generated_on: "2026-12-03" },
+        {},
+        state,
+      );
+      expect(front).not.toHaveTextContent(/AI-generated|2026\/12\/3/);
+    },
+  );
+  it("keeps each speaker's first label throughout the dialogue", () => {
+    const { front } = scene({
+      ...dialogue,
+      content: {
+        turns: [
+          { speaker: "Sam", text: "Ready?" },
+          { speaker: "Sam", text: "Let's go." },
+          { speaker: "Alex", text: "Okay." },
+        ],
+        translation: "好了嗎？\n走吧。\n好。",
+        target_spans: [],
+      },
+    });
+    expect(
+      [...front.querySelectorAll(".bubble span")].map((el) =>
+        el.textContent.trim(),
+      ),
+    ).toEqual(["A", "A", "B"]);
+  });
+  it("renders sentence paragraphs and escapes markup", () => {
+    const { front, back } = scene({
+      ...dialogue,
+      kind: "sentences",
+      content: {
+        sentences: ["Stay resilient.", "<img>"],
+        target_spans: [{ sentence_index: 0, start: 5, end: 14 }],
+        translation: "保持韌性。\n圖片",
+      },
+    });
+    expect(front.querySelector("strong")).toHaveTextContent("resilient");
+    expect(front.querySelectorAll("p")[1]).toHaveTextContent("<img>");
+    expect(front.querySelector("img, .bubble")).toBeNull();
+    expect(back).not.toHaveTextContent(/保持韌性。|圖片/);
+    expect(back.querySelector(".bubble")).toBeNull();
+  });
+  it.each([
+    {
+      ...dialogue,
+      content: {
+        ...dialogue.content,
+        turns: ["Sam", "Alex", "Kim"].map((speaker) => ({
+          speaker,
+          text: "Hello.",
+        })),
+      },
+    },
+    {
+      ...dialogue,
+      kind: "sentences" as const,
+      content: {
+        sentences: Array(5).fill("Hello."),
+        target_spans: [],
+        translation: "你好。",
+      },
+    },
+    ...(["dialogue", "sentences"] as const).map((kind) => ({
+      ...dialogue,
+      kind,
+      content: { ...dialogue.content, sentences: ["Hello."] },
+    })),
+    undefined,
+    { ...dialogue, kind: "unknown" } as unknown as ReviewContext,
+    {
+      ...dialogue,
+      content: { turns: [null], translation: "壞", target_spans: [] },
+    } as unknown as ReviewContext,
+  ])("uses the saved example for missing or malformed context", (context) => {
+    const { front, back } = scene(context);
+    expect(front.querySelector("strong")).toHaveTextContent("resilient");
+    expect(front).toHaveTextContent("Using the example already on this card.");
+    expect(front.querySelector(".chips, .lesson-date")).toBeNull();
+    expect(front).not.toHaveTextContent("AI-generated");
+    expect(back).not.toHaveTextContent("這個服務有韌性。");
+    expect(back.querySelector(".example")).toHaveTextContent(
+      card.example_sentence!,
+    );
+    expect(back.querySelectorAll(".chips")).toHaveLength(2);
+    expect(back).toHaveTextContent("robust");
+  });
+  it("shows the term without a saved example", () => {
+    const { front, back } = scene(undefined, {
+      example_sentence: null,
+      example_translation: null,
+    });
+    expect(front.querySelector("h2")).toHaveTextContent(card.term);
+    expect(front).not.toHaveTextContent("Using the example");
+    expect(back.querySelector("h2")).toHaveTextContent(card.meaning);
+  });
+  it("keeps the saved example flippable during loading", async () => {
+    const { front, container } = scene(undefined, {}, "loading");
+    expect(front).toHaveTextContent("Preparing a new scene…");
+    expect(front).toHaveTextContent("You can flip the card while this loads.");
+    expect(front).not.toHaveTextContent("Using the example");
+    await fireEvent.click(container.querySelector(".swipe--card")!);
+    expect(screen.getByRole("button", { name: "Knew it" })).toBeEnabled();
+  });
+  it("leaves an invalid target unbolded", () => {
+    const { front } = scene({
+      ...dialogue,
+      kind: "sentences",
+      content: {
+        sentences: ["Stay resilient."],
+        target_spans: [{ sentence_index: 0, start: -1, end: 14 }],
+        translation: "保持韌性。",
+      },
+    });
+    expect(front).toHaveTextContent("Stay resilient.");
+    expect(front.querySelector("strong")).toBeNull();
+  });
 });

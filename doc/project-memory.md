@@ -375,7 +375,8 @@ and sanitized snapshot remain as evidence, but the wrapper requires deliberate e
 
 - `/` shows today's date, a welcome message, and either a Google sign-in button or a `Start` button.
 - `/review` loads up to 10 authenticated English due cards from FastAPI, shuffles them, and renders
-  `SwipeCards`.
+  `SwipeCards`. Owned cards prompt with the saved example when available and show its translation
+  below the meaning after flipping. Guest cards still prompt with the term.
 - `/decks?language=en|ja` lists the authenticated user's active or archived decks through one shared
   route and component boundary; missing language defaults to English.
 - `/decks/[deckId]` lists owned cards in one deck, and `/cards/[cardId]` shows the owned card detail.

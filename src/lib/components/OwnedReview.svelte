@@ -319,10 +319,11 @@
     </div>
   {:else if viewState === "reviewing"}
     <div class="flex min-h-0 w-full flex-1 flex-col items-center gap-4">
-      <p class="font-[Contrail_One] text-slate-500" aria-live="polite">
+      <p class="review-progress font-[Contrail_One] text-slate-500" aria-live="polite">
         {Math.min(answers.length + 1, cards.length)} / {cards.length}
       </p>
       <SwipeCards
+        contextual
         wordList={studyCards}
         onAnswer={recordAnswer}
         answerDisabled={!$canWrite || replayInProgress}

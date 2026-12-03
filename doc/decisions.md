@@ -1179,3 +1179,25 @@ measures the budget.
 - POST passes a 25-second deadline to the provider. Japanese due pages return HTTP 200
   with `unsupported_language` when the caller requests dialogues.
   Credential acquisition and streaming response reads can exceed the GET and POST deadlines.
+
+## 2026-12-03: Option A review card faces (#123, PR 4)
+
+Owned review enables the `SwipeCards` flag `contextual` (default false). Its optional
+`contexts` record is keyed by card ID. Dialogue requires 2–4 turns with named speakers. The first distinct
+speaker gets label A and the second gets B. A third speaker makes the context malformed.
+Sentences require 1–4 entries. Content with both keys is malformed. An absent or
+malformed context uses the saved English example, or the term when there is no example.
+The optional `contextState` controls the front hint. The default `fallback` identifies a
+saved example and `loading` adds a non-blocking cue. In `ready`, a generated or cached
+scene shows a muted “AI-generated” caption. When present, the item's `generated_on`
+appears in the lesson date's `zh-TW` locale format, pending confirmation of the date
+format. A null date leaves the caption as “AI-generated” alone.
+
+The contextual front keeps the learner focused on the scene. Part-of-speech and note chips,
+tags, and the lesson date appear only on the back. The contextual lesson date stays pinned to the
+bottom-left corner of the back and remains visible while the rest of the face scrolls. The English term sits above the Chinese
+meaning, the sole headline. The back keeps the pronunciation, English definition, saved
+English example, synonyms, antonyms, and supplementary info when available. Both generated
+translations and saved example translations are omitted. Owned review currently omits the contexts record.
+In owned and guest review, the guidance copy is screen-reader only so the card stack can use the freed vertical space.
+Fetching contexts belongs to PR 5.

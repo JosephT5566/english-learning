@@ -434,6 +434,8 @@ Review update payload shape is:
 2. The client sends `GET /v1/reviews/due` with the memory-only app access token in `Authorization` and
    validates the successful page contract before returning it.
 3. The page shuffles the due cards and `SwipeCards.svelte` retains the flip/swipe presentation.
+   Owned review opts into contextual faces. The renderer accepts per-card contexts and uses
+   the saved example or term when the caller omits them.
 4. Each answered back face emits only `card_id`, `decision`, and the due response's
    `review_state.version`; no scheduling value is calculated in the browser.
 5. Authenticated answers are saved locally under the internal user id as they are graded, keeping
