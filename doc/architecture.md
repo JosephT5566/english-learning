@@ -272,6 +272,20 @@ fall back to the saved example and translation, or to the term when no example e
 Quota exhaustion and whole-batch generation failures return 200 with
 `dialogue_quota_exceeded` or `generation_failed` and preserve cache hits.
 
+`GET /v1/reviews/due?include_dialogues=true` first materializes the ordinary due page.
+It then attaches an optional `dialogues` envelope. English pages require consent and
+configured generation before cache access. Every cache hit is free. On the first page
+the server claims at most `DUE_DIALOGUE_SYNC_COUNT` misses in due order and dispatches
+one batch under the `DUE_DIALOGUE_BUDGET_SECONDS` deadline. Later pages only serve
+cache hits and deferred IDs. The cursor applies to the card query across both modes.
+
+GET can reserve part of the remaining Taipei-day quota. Both endpoints commit claims
+and quota before dispatch, recheck consent before storage and release claims after the
+call. GET returns fallback items for processed misses that could not be generated and
+suppresses deferred IDs once quota is exhausted. If the dialogue transaction fails,
+GET rolls it back and returns the materialized cards with `dialogue_unavailable`.
+POST uses a 25-second provider deadline from route entry.
+
 ## Backend Review Write Flow
 
 1. `POST /v1/reviews` requires the authenticated owner and a UUID `Idempotency-Key`; one to ten

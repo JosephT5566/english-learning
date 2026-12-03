@@ -438,22 +438,6 @@ def get_card(
     return CardDetail.model_validate(row)
 
 
-@router.get("/reviews/due", response_model=Page[DueCard])
-def list_due_reviews(
-    request: Request,
-    session: SessionDependency,
-    user: CurrentUserDependency,
-    target_language: Annotated[TargetLanguage, Query()],
-    deck_id: Annotated[list[UUID] | None, Query()] = None,
-    limit: DUE_LIMIT = 10,
-    cursor: Annotated[str | None, Query()] = None,
-) -> Page[DueCard]:
-    """Return active due cards using one server-time snapshot across pages."""
-
-    _reject_unknown_filters(request, {"target_language", "deck_id", "limit", "cursor"})
-    return get_due_cards(session, user.id, target_language, deck_id, limit, cursor)
-
-
 # One predicate for both paginated due reads and assistant statistics.
 DUE_CONDITION = (
     "s.next_review_at <= :as_of AND c.archived_at IS NULL AND d.archived_at IS NULL"

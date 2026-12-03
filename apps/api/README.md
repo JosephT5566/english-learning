@@ -299,6 +299,15 @@ GET /v1/reviews/due
 POST /v1/reviews
 ```
 
+`GET /v1/reviews/due` returns `items` and `next_cursor`. Add `include_dialogues=true`
+to receive a `dialogues` envelope with `prompt_version`, nullable `code`, ordered
+review contexts in `items` and `deferred_card_ids` for a later `POST /v1/reviews/dialogues`.
+Only this opt-in can claim cards and charge generation quota on GET. For English cards,
+the first page can generate up to `DUE_DIALOGUE_SYNC_COUNT` misses within the provider
+deadline set by `DUE_DIALOGUE_BUDGET_SECONDS`. Later pages include cache hits and defer
+misses while quota remains. Japanese returns `unsupported_language`. Dialogue errors
+are reported in the envelope and the due cards remain available.
+
 The read filter and pagination examples are in
 [`doc/training/issues/issue-9/api-examples.md`](../../doc/training/issues/issue-9/api-examples.md). The
 implemented authorization matrix and write boundary are in
@@ -559,6 +568,8 @@ Server-only environment settings, validated at startup:
 | `GENERATION_MODEL`                 | unset   | model identifier, max 128 chars | Explicit maintainer-selected Vertex model               |
 | `GENERATION_LOCATION`              | unset   | global or regional location     | Generation-only override; falls back to VERTEX_LOCATION |
 | `GENERATION_TIMEOUT_SECONDS`       | 30      | 1-120                           | HTTP transport timeout                                  |
+| `DUE_DIALOGUE_SYNC_COUNT`          | 2       | integer 0-3                     | First-page misses eligible for synchronous generation   |
+| `DUE_DIALOGUE_BUDGET_SECONDS`      | 6       | greater than 0, at most 15      | Provider deadline from due route entry, in seconds      |
 | `GENERATION_MAX_OUTPUT_TOKENS`     | 8192    | 1-32768                         | Bound generated output                                  |
 | `GENERATION_MATERIAL_MAX_CHARS`    | 20000   | 1-100000                        | Unicode characters after trimming outer whitespace      |
 | `GENERATION_INSTRUCTION_MAX_CHARS` | 2000    | 1-10000                         | Unicode characters after trimming outer whitespace      |

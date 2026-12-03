@@ -1163,3 +1163,18 @@ The maintainer confirmed that `generated_on` belongs on each item. A batch can c
 content generated on different dates, so the envelope omits it. The maintainer also retained
 the 2,000-token cap (or the configured maximum when lower) until an approved real-model test
 measures the budget.
+
+## 2026-12-03: Attach optional dialogues to the due page (#123)
+
+- An explicit `include_dialogues=true` lets GET claim cards and charge quota. Other
+  requests omit the envelope field entirely. The card shape stays the same.
+- English first-page generation defaults to two cache misses and a six-second provider
+  budget. Set `DUE_DIALOGUE_SYNC_COUNT=0` in production until an approved real-model
+  test. The maintainer must change `deploy-api-candidate.yml` because its
+  `--set-env-vars` replaces the production environment on deployment.
+- Dispatched cards consume quota even on timeout. GET generates as many claimed cards
+  as remaining quota allows. POST continues to reserve the whole batch.
+- The frontend will retry deferred cards once in PR 5. Missing model or project
+  configuration disables cache access as well as generation.
+- POST passes a 25-second deadline to the provider. Japanese due pages return HTTP 200
+  with `unsupported_language` when the caller requests dialogues.
