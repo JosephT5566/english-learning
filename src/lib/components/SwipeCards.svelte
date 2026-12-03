@@ -41,10 +41,12 @@
 		return revealed.has(cardId);
 	}
 	function cardContext(id: string) {
-		return revealed.get(id) ?? {
-			context: contexts[id],
-			state: typeof contextState === 'string' ? contextState : contextState[id] ?? 'fallback'
-		};
+		const state = typeof contextState === 'string' ? contextState : contextState[id] ?? 'fallback';
+		const frozen = revealed.get(id);
+		if (frozen?.state === 'loading' && state !== 'loading') {
+			return { context: frozen.context, state: 'fallback' as const };
+		}
+		return frozen ?? { context: contexts[id], state };
 	}
 
 	let root: HTMLDivElement | undefined = $state(); // .swipe

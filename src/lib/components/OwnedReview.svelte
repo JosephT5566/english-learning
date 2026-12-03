@@ -61,6 +61,7 @@
     return states;
   });
   let consentRequired = $state(false);
+  let generationIds: string[] = [];
   let granting = $state(false);
   let consentError = $state("");
   let answers = $state<ReviewSubmissionItem[]>([]);
@@ -174,12 +175,17 @@
 
       viewState = cards.length ? "reviewing" : "empty";
       consentRequired = dialogues?.code === "genai_consent_required";
+      // A consent-required GET processed no cards and deliberately returns no deferred IDs.
+      // After a POST consent error, keep the original deferred batch: sync fallbacks used quota.
+      generationIds = consentRequired
+        ? page.items.map((card) => card.id)
+        : dialogues?.deferred_card_ids ?? [];
       if (
         dialogues && !consentRequired &&
         dialogues.code !== "generation_not_configured" &&
         dialogues.code !== "unsupported_language"
       ) {
-        void prepareDialogues(dialogues.deferred_card_ids, currentOperation, true);
+        void prepareDialogues(generationIds, currentOperation);
       }
     } catch (error) {
       if (isCurrent(currentOperation)) handleLoadFailure(error);
@@ -199,24 +205,25 @@
     }
   }
 
-  async function prepareDialogues(ids: string[], currentOperation: number, retry: boolean) {
-    const unseen = ids.filter((id) => !stack?.hasFlipped(id) && !contexts[id]);
-    if (!unseen.length) return;
-    loadingIds = unseen;
-    try {
-      const response = await generateReviewDialogues(unseen);
-      if (!isCurrent(currentOperation)) return;
-      applyContexts(response.items);
-    } catch (error) {
-      if (!isCurrent(currentOperation)) return;
-      if (error instanceof ApiClientError) {
-        if (error.status === 403 && error.code === "genai_consent_required") {
-          consentRequired = true;
-        } else if (retry && error.code !== "generation_not_configured" &&
-          (error.kind === "network" || error.status === 408 || (error.status ?? 0) >= 500)) {
-          loadingIds = [];
-          return prepareDialogues(unseen, currentOperation, false);
+  async function prepareDialogues(ids: string[], currentOperation: number) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const unseen = ids.filter((id) => !stack?.hasFlipped(id) && !contexts[id]).slice(0, 10);
+      if (!unseen.length) break;
+      loadingIds = unseen;
+      try {
+        const response = await generateReviewDialogues(unseen);
+        if (!isCurrent(currentOperation)) return;
+        applyContexts(response.items);
+        break;
+      } catch (error) {
+        if (!isCurrent(currentOperation)) return;
+        if (!(error instanceof ApiClientError)) break;
+        if (error.kind === "authentication" || error.status === 401) break;
+        if (error.status === 403) {
+          consentRequired = error.code === "genai_consent_required";
+          break;
         }
+        if (error.code === "generation_not_configured" || !error.retryable) break;
       }
     }
     loadingIds = [];
@@ -235,7 +242,7 @@
         return;
       }
       consentRequired = false;
-      void prepareDialogues(cards.map((card) => card.id), currentOperation, false);
+      void prepareDialogues(generationIds, currentOperation);
     } catch {
       if (isCurrent(currentOperation)) consentError = "Could not grant consent. Please try again.";
     } finally {
@@ -396,6 +403,23 @@
   <title>Daily English review</title>
 </svelte:head>
 
+{#snippet consentPanel()}
+  {#if consentRequired}
+    <div class="review-consent max-h-[32dvh] w-full max-w-md shrink-0 overflow-y-auto">
+      <GenAIConsentPanel
+        consent="required"
+        busy={granting}
+        disabled={!$canWrite}
+        updateConsent={grantConsent}
+        error={consentError}
+        failedAction="grant"
+        onConfirmWithdraw={() => {}}
+        onKeepConsent={() => {}}
+      />
+    </div>
+  {/if}
+{/snippet}
+
 <div
   class="review-page-container flex min-h-0 w-full flex-1 flex-col items-center justify-center overflow-hidden bg-[var(--bg)] p-4"
 >
@@ -415,20 +439,7 @@
       <p class="review-progress font-[Contrail_One] text-slate-500" aria-live="polite">
         {Math.min(answers.length + 1, cards.length)} / {cards.length}
       </p>
-      {#if consentRequired}
-        <div class="review-consent max-h-[32dvh] w-full max-w-md shrink-0 overflow-y-auto">
-          <GenAIConsentPanel
-            consent="required"
-            busy={granting}
-            disabled={!$canWrite}
-            updateConsent={grantConsent}
-            error={consentError}
-            failedAction="grant"
-            onConfirmWithdraw={() => {}}
-            onKeepConsent={() => {}}
-          />
-        </div>
-      {/if}
+      {@render consentPanel()}
       <SwipeCards
         bind:this={stack}
         {contexts}
@@ -447,6 +458,7 @@
       {/if}
     </div>
   {:else if viewState === "empty"}
+    {@render consentPanel()}
     <section class="review-status" aria-live="polite">
       <Icon icon="solar:cat-bold-duotone" width="120px" height="120px" />
       <h1>We don't have any cards for you today.</h1>

@@ -13,10 +13,9 @@ for (const flipEarly of [true, false]) {
     page,
   }) => {
     await installMockGis(page);
+    const dueUrls: string[] = [];
     await page.route("**/v1/reviews/due?*", (route) => {
-      expect(
-        new URL(route.request().url()).searchParams.get("include_dialogues"),
-      ).toBe("true");
+      dueUrls.push(route.request().url());
       return route.fulfill({
         json: {
           items: [card, second],
@@ -33,8 +32,9 @@ for (const flipEarly of [true, false]) {
     const hold = new Promise<void>((resolve) => {
       release = resolve;
     });
+    const posts: import("@playwright/test").Request[] = [];
     await page.route("**/v1/reviews/dialogues", async (route) => {
-      expect(route.request().postDataJSON()).toEqual({ card_ids: [card.id] });
+      posts.push(route.request());
       await hold;
       await route.fulfill({
         json: { ...batch, items: [dialogueFor(card.id)] },
@@ -67,8 +67,14 @@ for (const flipEarly of [true, false]) {
       flipEarly ? card.example_sentence! : "AI-generated",
     );
     await expect(active.locator(".card-front")).toContainText(
-      flipEarly ? "Preparing a new scene" : "A new scene.",
+      flipEarly ? "Using the example already on this card." : "A new scene.",
     );
+    expect(
+      dueUrls.map((url) => new URL(url).searchParams.get("include_dialogues")),
+    ).toEqual(["true"]);
+    expect(posts.map((req) => [req.method(), req.postDataJSON()])).toEqual([
+      ["POST", { card_ids: [card.id] }],
+    ]);
   });
 }
 test("consent leaves the card and answer controls usable at 390px", async ({

@@ -1206,10 +1206,13 @@ Fetching contexts belongs to PR 5.
 
 Signed-in English review opts into dialogues on the due GET. Usable AI scenes appear first.
 Review starts immediately with the returned cards. Only deferred IDs go to the background POST.
-A network failure, timeout or server error permits one retry for still-unflipped cards, except
-when generation is disabled. A successful HTTP response ends the attempt, including quota
-and fallback results. The first flip freezes that card's content and caption for the batch.
+A retryable client error permits one retry for still-unflipped cards. Authentication failures,
+forbidden requests and disabled generation end the attempt. A successful HTTP response ends the attempt, including quota
+and fallback results. The first flip freezes the content. A frozen example shows its fallback caption once loading ends.
 
 A consent-required GET or POST displays the existing consent panel alongside the review.
-After a grant, review requests scenes once for still-unflipped cards without AI content.
+A consent-required GET processed no cards and consumed no quota. Its deferred list is deliberately
+empty, so after grant the client requests up to ten still-unflipped cards without AI content.
+After a consent-required POST, the same filter applies only to the original deferred IDs because
+synchronous fallbacks already consumed quota.
 Setting production `DUE_DIALOGUE_SYNC_COUNT=0` is a maintainer deployment step.

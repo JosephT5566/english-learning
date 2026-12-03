@@ -110,9 +110,6 @@ for (const width of [1280, 390]) {
     const requests: import("@playwright/test").Request[] = [];
     const downloads: string[] = [];
     page.on("request", (request) => {
-      expect(new URL(request.url()).searchParams.has("include_dialogues")).toBe(
-        false,
-      );
       if (request.url().includes("/guest/cards.json"))
         downloads.push(request.url());
     });
@@ -142,6 +139,9 @@ for (const width of [1280, 390]) {
     ).toBeVisible();
     expect(requests).toHaveLength(0);
     expect(downloads).toHaveLength(1);
+    expect(new URL(downloads[0]).searchParams.has("include_dialogues")).toBe(
+      false,
+    );
     expect(new URL(downloads[0]).pathname).toBe(`${root}/guest/cards.json`);
     expect(
       await page.evaluate(

@@ -110,9 +110,16 @@ const second = {
   id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
   term: "second",
 };
-function due(code: string | null, deferred: string[], items: unknown[] = []) {
+const third = { ...card, id: "third", term: "third" };
+const fourth = { ...card, id: "fourth", term: "fourth" };
+function due(
+  code: string | null,
+  deferred: string[],
+  items: unknown[] = [],
+  cards = [card, second],
+) {
   api.getDueReviews.mockResolvedValue({
-    items: [card, second],
+    items: cards,
     next_cursor: null,
     dialogues: {
       prompt_version: "dialogue-v1",
@@ -139,10 +146,36 @@ function pendingPost() {
   };
 }
 it("opts in, renders accepted AI first and generates only deferred IDs", async () => {
-  due(null, [card.id], [dialogueFor(second.id)]);
+  const blank = dialogueFor(third.id);
+  due(
+    null,
+    [card.id],
+    [
+      dialogueFor(second.id),
+      { ...dialogueFor(fourth.id), source: "generated" },
+      { ...blank, content: { ...blank.content, translation: "  " } },
+    ],
+    [card, second, third, fourth],
+  );
   const post = pendingPost();
+  const draws = vi.spyOn(Math, "random");
+  for (const draw of [0.9, 0.8, 0.2, 0.1]) draws.mockReturnValueOnce(draw);
   const { container } = render(OwnedReview, { ownerId: 1 });
-  await screen.findByRole("button", { name: "Question card for second" });
+  try {
+    await screen.findByRole("button", { name: "Question card for fourth" });
+  } finally {
+    draws.mockRestore();
+  }
+  const surfaces = [...container.querySelectorAll(".swipe--card")];
+  expect(surfaces.map((el) => el.getAttribute("aria-label"))).toEqual(
+    [fourth, second, third, card].map((c) => `Question card for ${c.term}`),
+  );
+  expect(surfaces[2].querySelector(".card-front")).toHaveTextContent(
+    card.example_sentence!,
+  );
+  expect(surfaces[2]).toHaveTextContent(
+    "Using the example already on this card.",
+  );
   expect(api.getDueReviews).toHaveBeenCalledWith("en", 10, {
     includeDialogues: true,
   });
@@ -155,7 +188,7 @@ it("opts in, renders accepted AI first and generates only deferred IDs", async (
   expect(screen.getByText(/Preparing a new scene/)).toBeInTheDocument();
   post.resolve([dialogueFor(card.id)]);
   await waitFor(() =>
-    expect(screen.getAllByText(/AI-generated/)).toHaveLength(2),
+    expect(screen.getAllByText(/AI-generated/)).toHaveLength(3),
   );
 });
 it.each([
@@ -190,7 +223,15 @@ it.each(["resolve", "retry"])(
       api.generateReviewDialogues.mockRejectedValue(
         new ApiClientError("down", "api", true, 502),
       );
-      post.reject(new ApiClientError("offline", "network", true));
+      post.reject(
+        new ApiClientError(
+          "refresh superseded",
+          "api",
+          true,
+          undefined,
+          "refresh_superseded",
+        ),
+      );
       await waitFor(() =>
         expect(api.generateReviewDialogues).toHaveBeenCalledTimes(2),
       );
@@ -209,42 +250,63 @@ it.each(["resolve", "retry"])(
       );
     }
     await fireEvent.click(surfaces[0]);
-    expect(surfaces[0]).toHaveTextContent("Preparing a new scene");
+    expect(surfaces[0]).toHaveTextContent(
+      "Using the example already on this card.",
+    );
     expect(surfaces[0]).not.toHaveTextContent("AI-generated");
   },
 );
-it.each(["generation_failed", null, "generation_not_configured"])(
-  "finishes without a retry for %s",
-  async (code) => {
-    due(null, [card.id, second.id]);
-    if (code === "generation_not_configured")
-      api.generateReviewDialogues.mockRejectedValue(
-        new ApiClientError("off", "api", true, 503, code),
-      );
-    else
-      api.generateReviewDialogues.mockResolvedValue({
-        code,
-        items: [
-          {
-            ...dialogueFor(card.id),
-            source: "fallback_term",
-            content: null,
-            kind: null,
-          },
-        ],
-      });
-    render(OwnedReview, { ownerId: 1 });
-    await screen.findAllByText("Using the example already on this card.");
-    expect(api.generateReviewDialogues).toHaveBeenCalledTimes(1);
-  },
-);
+it.each([
+  "generation_failed",
+  "dialogue_quota_exceeded",
+  null,
+  "generation_not_configured",
+  "timeout",
+])("finishes without a retry for %s", async (code) => {
+  due(null, [card.id, second.id]);
+  if (code === "generation_not_configured")
+    api.generateReviewDialogues.mockRejectedValue(
+      new ApiClientError("off", "api", true, 503, code),
+    );
+  else if (code === "timeout")
+    api.generateReviewDialogues.mockRejectedValue(
+      new ApiClientError("timeout", "api", false, 408),
+    );
+  else
+    api.generateReviewDialogues.mockResolvedValue({
+      code,
+      items: [
+        {
+          ...dialogueFor(card.id),
+          source: "fallback_term",
+          content: null,
+          kind: null,
+        },
+      ],
+    });
+  render(OwnedReview, { ownerId: 1 });
+  await screen.findAllByText("Using the example already on this card.");
+  expect(api.generateReviewDialogues).toHaveBeenCalledTimes(1);
+});
 it.each(["GET", "POST"])(
   "handles %s consent and grants only for the remaining unseen card",
   async (origin) => {
-    due(origin === "GET" ? "genai_consent_required" : null, [
-      card.id,
-      second.id,
-    ]);
+    due(
+      origin === "GET" ? "genai_consent_required" : null,
+      origin === "GET" ? [] : [card.id, second.id],
+      origin === "GET"
+        ? []
+        : [
+            {
+              ...dialogueFor(third.id),
+              source: "fallback_term",
+              content: null,
+              kind: null,
+            },
+          ],
+      origin === "GET" ? [card, second] : [card, second, third],
+    );
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
     if (origin === "POST")
       api.generateReviewDialogues.mockRejectedValueOnce(
         new ApiClientError(
@@ -258,23 +320,29 @@ it.each(["GET", "POST"])(
     const { container } = render(OwnedReview, { ownerId: 1 });
     const grant = await screen.findByRole("button", { name: "Grant consent" });
     const top = container.querySelector(".swipe--card")!;
-    const remaining = top.getAttribute("aria-label")?.includes(second.term)
-      ? card
-      : second;
+    random.mockRestore();
+    expect(top).toHaveAccessibleName("Question card for resilient");
+    const remaining = second;
     await fireEvent.click(top);
     await fireEvent.click(screen.getByRole("button", { name: "Knew it" }));
     api.generateReviewDialogues.mockResolvedValue({
       items: [dialogueFor(remaining.id)],
       code: null,
     });
+    if (origin === "GET")
+      api.generateReviewDialogues.mockRejectedValueOnce(
+        new ApiClientError("busy", "api", true),
+      );
     await fireEvent.click(grant);
     await screen.findByText(/AI-generated/);
     expect(api.grantGenAIConsent).toHaveBeenCalledTimes(1);
     expect(api.generateReviewDialogues).toHaveBeenLastCalledWith([
       remaining.id,
     ]);
-    expect(api.generateReviewDialogues).toHaveBeenCalledTimes(
-      origin === "GET" ? 1 : 2,
+    expect(api.generateReviewDialogues.mock.calls.map(([ids]) => ids)).toEqual(
+      origin === "GET"
+        ? [[second.id], [second.id]]
+        : [[card.id, second.id], [second.id]],
     );
   },
 );
@@ -296,14 +364,63 @@ it("ignores the old POST after conflict and reload of the same card", async () =
   await fireEvent.click(
     await screen.findByRole("button", { name: "Submit Results" }),
   );
-  due(null, []);
+  due(null, [], [dialogueFor(card.id)]);
   await fireEvent.click(
     await screen.findByRole("button", { name: "Reload current reviews" }),
   );
-  await screen.findAllByText("Using the example already on this card.");
-  old.reject(
-    new ApiClientError("consent", "api", false, 403, "genai_consent_required"),
-  );
+  await screen.findByText("A new scene.");
+  const stale = dialogueFor(card.id);
+  old.resolve([
+    { ...stale, content: { ...stale.content, sentences: ["Old scene."] } },
+  ]);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(screen.queryByRole("button", { name: "Grant consent" })).toBeNull();
+  expect(screen.getByText("A new scene.")).toBeInTheDocument();
+  expect(screen.queryByText("Old scene.")).not.toBeInTheDocument();
+});
+
+it.each(["unmount", "account switch"])(
+  "ignores a retryable rejection after %s",
+  async (change) => {
+    due(null, [card.id]);
+    const post = pendingPost();
+    const { unmount } = render(OwnedReview, { ownerId: 1 });
+    await screen.findByText(/Preparing a new scene/);
+    if (change === "unmount") unmount();
+    else
+      authSession.set({
+        kind: "authenticated",
+        profile: { id: 2, email: "other@example.test" },
+      });
+    post.reject(new ApiClientError("offline", "network", true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(api.generateReviewDialogues).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([undefined, "unrecognized"])(
+  "keeps review usable on a dialogue 403 with code %s",
+  async (code) => {
+    due(null, [card.id], [], [card]);
+    const post = pendingPost();
+    const { container } = render(OwnedReview, { ownerId: 1 });
+    await screen.findByText(/Preparing a new scene/);
+    await fireEvent.click(container.querySelector(".swipe--card")!);
+    post.reject(new ApiClientError("forbidden", "api", true, 403, code));
+    await screen.findByText("Using the example already on this card.");
+    expect(api.generateReviewDialogues).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Grant consent" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Knew it" })).toBeEnabled();
+  },
+);
+
+it("allows consent in an empty review", async () => {
+  due("genai_consent_required", [], [], []);
+  render(OwnedReview, { ownerId: 1 });
+  await screen.findByText("We don't have any cards for you today.");
+  await fireEvent.click(screen.getByRole("button", { name: "Grant consent" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Grant consent" })).toBeNull(),
+  );
+  expect(api.grantGenAIConsent).toHaveBeenCalledTimes(1);
+  expect(api.generateReviewDialogues).not.toHaveBeenCalled();
 });
