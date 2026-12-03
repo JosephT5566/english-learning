@@ -1849,6 +1849,97 @@
         "title": "DueCard",
         "type": "object"
       },
+      "DueDialogueCode": {
+        "enum": [
+          "dialogue_quota_exceeded",
+          "generation_failed",
+          "genai_consent_required",
+          "generation_not_configured",
+          "unsupported_language",
+          "dialogue_unavailable"
+        ],
+        "type": "string"
+      },
+      "DueDialogues": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DueDialogueCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deferred_card_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Deferred Card Ids",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewContext"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt_version",
+          "code",
+          "items",
+          "deferred_card_ids"
+        ],
+        "title": "DueDialogues",
+        "type": "object"
+      },
+      "DueReviewPage": {
+        "properties": {
+          "dialogues": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DueDialogues"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DueCard"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "DueReviewPage",
+        "type": "object"
+      },
       "ErrorBody": {
         "description": "Machine-readable error data returned to API clients.",
         "properties": {
@@ -2459,34 +2550,6 @@
           "next_cursor"
         ],
         "title": "Page[Deck]",
-        "type": "object"
-      },
-      "Page_DueCard_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/DueCard"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Cursor"
-          }
-        },
-        "required": [
-          "items",
-          "next_cursor"
-        ],
-        "title": "Page[DueCard]",
         "type": "object"
       },
       "PublicReviewCard": {
@@ -4992,6 +5055,16 @@
               ],
               "title": "Cursor"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_dialogues",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Dialogues",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -4999,7 +5072,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_DueCard_"
+                  "$ref": "#/components/schemas/DueReviewPage"
                 }
               }
             },

@@ -1,12 +1,14 @@
 """Generate at most one batch of review contexts for the caller's due English cards."""
 
 import json
+import logging
+import time
 from contextlib import contextmanager
 from datetime import date, timedelta
 from typing import Annotated, Literal, NotRequired, TypedDict
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import Field, TypeAdapter, field_validator
 from sqlalchemy import text
 
@@ -15,7 +17,16 @@ from app.auth import CurrentUserDependency
 from app.errors import ApiError
 from app.genai_consent import has_genai_consent, require_genai_consent
 from app.generation import GenerationFailure, GenerationRequest, vertex_response_schema
-from app.reads import DUE_CONDITION, _not_found, _reject_unknown_filters
+from app.reads import (
+    DUE_CONDITION,
+    DUE_LIMIT,
+    DueCard,
+    Page,
+    TargetLanguage,
+    _not_found,
+    _reject_unknown_filters,
+    get_due_cards,
+)
 from app.review_dialogues import (
     DialogueContent,
     SentencesContent,
@@ -26,6 +37,9 @@ from app.review_dialogues import (
 from app.writes import SessionDependency, WriteModel
 
 router = APIRouter(prefix="/v1/reviews")
+logger = logging.getLogger(__name__)
+# Below Cloud Run's 30 s request timeout (deploy-api-candidate.yml:216).
+POST_DEADLINE_SECONDS = 25
 PROMPT_VERSION = "dialogue-v1"
 PENDING_VERSION = f"{PROMPT_VERSION}:pending"
 # Allow ample time beyond the maximum 120-second provider timeout before reclaiming.
@@ -65,6 +79,29 @@ class DialogueResponse(WriteModel):
     prompt_version: str
     code: BatchCode | None
     items: list[ReviewContext]
+
+
+type DueDialogueCode = Literal[
+    "dialogue_quota_exceeded",
+    "generation_failed",
+    "genai_consent_required",
+    "generation_not_configured",
+    "unsupported_language",
+    "dialogue_unavailable",
+]
+
+
+class DueDialogues(WriteModel):
+    prompt_version: str
+    code: DueDialogueCode | None
+    items: list[ReviewContext]
+    deferred_card_ids: list[UUID]
+
+
+class DueReviewPage(Page[DueCard]):
+    dialogues: DueDialogues | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 # Vertex accepts optional properties. validate_batch enforces the two distinct shapes.
@@ -242,7 +279,28 @@ def reserve_quota(session, owner_id, day, count):
     )
 
 
-def assemble_response(card_ids, cards, contexts, code):
+def reserve_partial_quota(session, owner_id, day, count):
+    # The upsert locks the usage row even when its conflict WHERE rejects the
+    # increment. Concurrent reservations cannot consume the remainder before commit.
+    fits = count > 0 and reserve_quota(session, owner_id, day, count)
+    used = (
+        session.scalar(
+            text(
+                "SELECT generated_count FROM dialogue_generation_usage WHERE owner_id=:owner AND usage_date=:day"
+            ),
+            {"owner": owner_id, "day": day},
+        )
+        or 0
+    )
+    if not count or fits:
+        return count, 30 - used
+    remaining = 30 - used
+    if remaining:
+        reserve_quota(session, owner_id, day, remaining)
+    return remaining, 0
+
+
+def assemble_items(card_ids, cards, contexts):
     items = []
     for card_id in card_ids:
         if card_id in contexts:
@@ -257,7 +315,15 @@ def assemble_response(card_ids, cards, contexts, code):
                     generated_on=None,
                 )
             )
-    return DialogueResponse(prompt_version=PROMPT_VERSION, items=items, code=code)
+    return items
+
+
+def assemble_response(card_ids, cards, contexts, code):
+    return DialogueResponse(
+        prompt_version=PROMPT_VERSION,
+        items=assemble_items(card_ids, cards, contexts),
+        code=code,
+    )
 
 
 def store_generated(session, owner_id, cards, validated, model):
@@ -318,6 +384,72 @@ def store_generated(session, owner_id, cards, validated, model):
     return contexts
 
 
+def cached_and_claimed(session, owner_id, ids, model, now, sync_limit=None):
+    clean_stale_contexts(session, owner_id, now)
+    contexts = cached_contexts(session, owner_id, ids, now)
+    misses = [card_id for card_id in ids if card_id not in contexts]
+    candidates = misses[:sync_limit]
+    if not candidates:
+        return contexts, {}
+    claims = claim_misses(session, owner_id, candidates, model, now)
+    if claims:
+        # A prior generator may have committed content and released its claim
+        # between our cache lookup and our successful insert.
+        completed = cached_contexts(session, owner_id, list(claims), now)
+        if completed:
+            release_claims(session, owner_id, [claims.pop(key) for key in completed])
+            contexts.update(completed)
+    return contexts, {key: claims[key] for key in candidates if key in claims}
+
+
+def generate_claimed(
+    session,
+    owner_id,
+    cards,
+    claims,
+    contexts,
+    request,
+    deadline,
+    timeout_seconds,
+):
+    settings = request.app.state.settings
+    claimed_cards = [cards[key] for key in claims]
+    batch = generation_request(claimed_cards)
+    if time.monotonic() >= deadline:
+        session.rollback()
+        return "generation_failed"
+    with dispatched_claims(session, owner_id, claims.values()):
+        try:
+            result = request.app.state.generation_provider.generate(
+                batch,
+                model=settings.generation_model,
+                project=settings.vertex_project_id,
+                location=settings.effective_generation_location,
+                deadline=deadline,
+                timeout_seconds=timeout_seconds,
+                max_output_tokens=min(
+                    MAX_OUTPUT_TOKENS, settings.generation_max_output_tokens
+                ),
+            )
+        except GenerationFailure:
+            return "generation_failed"
+
+        validated = validate_batch(result.text, claimed_cards)
+        if "invalid_envelope" in validated.values():
+            return "generation_failed"
+        if has_genai_consent(session, owner_id, lock=True):
+            contexts.update(
+                store_generated(
+                    session,
+                    owner_id,
+                    cards,
+                    validated,
+                    result.model or settings.generation_model,
+                )
+            )
+    return None
+
+
 @router.post("/dialogues", response_model=DialogueResponse)
 def review_dialogues(
     payload: DialogueRequest,
@@ -325,6 +457,7 @@ def review_dialogues(
     user: CurrentUserDependency,
     session: SessionDependency,
 ) -> DialogueResponse:
+    deadline = time.monotonic() + POST_DEADLINE_SECONDS
     _reject_unknown_filters(request, set())
     now = reviews.review_clock()
     ids = payload.card_ids
@@ -338,54 +471,140 @@ def review_dialogues(
             message="Card generation is not configured.",
         )
 
-    clean_stale_contexts(session, user.id, now)
-    contexts = cached_contexts(session, user.id, ids, now)
-    misses = [card_id for card_id in ids if card_id not in contexts]
-    if not misses:
-        return assemble_response(ids, cards, contexts, None)
-    claims = claim_misses(session, user.id, misses, settings.generation_model, now)
+    contexts, claims = cached_and_claimed(
+        session, user.id, ids, settings.generation_model, now
+    )
+    code = None
     if claims:
-        # A prior generator may have committed content and released its claim
-        # between our cache lookup and our successful insert.
-        completed = cached_contexts(session, user.id, list(claims), now)
-        if completed:
-            release_claims(session, user.id, [claims.pop(key) for key in completed])
-            contexts.update(completed)
-    if not claims:
-        return assemble_response(ids, cards, contexts, None)
-    if not reserve_quota(
-        session, user.id, now.astimezone(reviews.TAIPEI).date(), len(claims)
-    ):
-        release_claims(session, user.id, claims.values())
-        return assemble_response(ids, cards, contexts, "dialogue_quota_exceeded")
-    claimed_cards = [cards[key] for key in misses if key in claims]
-    batch = generation_request(claimed_cards)
-    with dispatched_claims(session, user.id, claims.values()):
-        try:
-            result = request.app.state.generation_provider.generate(
-                batch,
-                model=settings.generation_model,
-                project=settings.vertex_project_id,
-                location=settings.effective_generation_location,
-                timeout_seconds=settings.generation_timeout_seconds,
-                max_output_tokens=min(
-                    MAX_OUTPUT_TOKENS, settings.generation_max_output_tokens
+        if reserve_quota(
+            session, user.id, now.astimezone(reviews.TAIPEI).date(), len(claims)
+        ):
+            code = generate_claimed(
+                session,
+                user.id,
+                cards,
+                claims,
+                contexts,
+                request,
+                deadline,
+                settings.generation_timeout_seconds,
+            )
+        else:
+            release_claims(session, user.id, claims.values())
+            code = "dialogue_quota_exceeded"
+    return assemble_response(ids, cards, contexts, code)
+
+
+def empty_dialogues(code):
+    return DueDialogues(
+        prompt_version=PROMPT_VERSION, code=code, items=[], deferred_card_ids=[]
+    )
+
+
+def due_dialogues(
+    request, session, owner_id, target_language, page, sync_limit, deadline
+):
+    if target_language != "en":
+        return empty_dialogues("unsupported_language")
+    remaining_ms = max(1, int((deadline - time.monotonic()) * 1000))
+    session.execute(text(f"SET LOCAL lock_timeout = {remaining_ms}"))
+    if not has_genai_consent(session, owner_id, lock=True):
+        return empty_dialogues("genai_consent_required")
+    settings = request.app.state.settings
+    if not settings.generation_model or not settings.vertex_project_id:
+        return empty_dialogues("generation_not_configured")
+
+    now = reviews.review_clock()
+    cards = {
+        card.id: {
+            "term": card.term,
+            "meaning": card.meaning,
+            "part_of_speech": card.part_of_speech,
+            "target_language_definition": card.target_language_definition,
+            "example_sentence": card.example_sentence,
+            "example_translation": card.example_translation,
+            "card_id": card.id,
+            "review_version": card.review_state.version,
+        }
+        for card in page.items
+    }
+    contexts, claims = cached_and_claimed(
+        session, owner_id, list(cards), settings.generation_model, now, sync_limit
+    )
+    processed = contexts.keys() | claims.keys()
+    deferred = [key for key in cards if key not in processed]
+    code = None
+    if claims or deferred:
+        granted, remaining = reserve_partial_quota(
+            session, owner_id, now.astimezone(reviews.TAIPEI).date(), len(claims)
+        )
+        if granted < len(claims):
+            release_claims(
+                session, owner_id, [claims.pop(key) for key in list(claims)[granted:]]
+            )
+            code = "dialogue_quota_exceeded"
+        if remaining == 0:
+            deferred = []
+        if claims:
+            failure = generate_claimed(
+                session,
+                owner_id,
+                cards,
+                claims,
+                contexts,
+                request,
+                deadline,
+                min(
+                    settings.generation_timeout_seconds,
+                    settings.due_dialogue_budget_seconds,
                 ),
             )
-        except GenerationFailure:
-            return assemble_response(ids, cards, contexts, "generation_failed")
+            code = code or failure
+    return DueDialogues(
+        prompt_version=PROMPT_VERSION,
+        code=code,
+        items=assemble_items(
+            [key for key in cards if key in processed], cards, contexts
+        ),
+        deferred_card_ids=deferred,
+    )
 
-        validated = validate_batch(result.text, claimed_cards)
-        if "invalid_envelope" in validated.values():
-            return assemble_response(ids, cards, contexts, "generation_failed")
-        if has_genai_consent(session, user.id, lock=True):
-            contexts.update(
-                store_generated(
-                    session,
-                    user.id,
-                    cards,
-                    validated,
-                    result.model or settings.generation_model,
-                )
+
+@router.get("/due", response_model=DueReviewPage)
+def list_due_reviews(
+    request: Request,
+    session: SessionDependency,
+    user: CurrentUserDependency,
+    target_language: Annotated[TargetLanguage, Query()],
+    deck_id: Annotated[list[UUID] | None, Query()] = None,
+    limit: DUE_LIMIT = 10,
+    cursor: Annotated[str | None, Query()] = None,
+    include_dialogues: bool = False,
+) -> DueReviewPage:
+    """Return active due cards using one server-time snapshot across pages."""
+    settings = request.app.state.settings
+    deadline = time.monotonic() + settings.due_dialogue_budget_seconds
+    _reject_unknown_filters(
+        request, {"target_language", "deck_id", "limit", "cursor", "include_dialogues"}
+    )
+    page = get_due_cards(session, user.id, target_language, deck_id, limit, cursor)
+    result = DueReviewPage(items=page.items, next_cursor=page.next_cursor)
+    if include_dialogues:
+        try:
+            result.dialogues = due_dialogues(
+                request,
+                session,
+                user.id,
+                target_language,
+                page,
+                settings.due_dialogue_sync_count if cursor is None else 0,
+                deadline,
             )
-    return assemble_response(ids, cards, contexts, None)
+            session.commit()
+        except Exception as error:  # noqa: BLE001 - isolate optional dialogue work
+            session.rollback()
+            logger.error(
+                "Due review dialogue processing failed (%s)", type(error).__name__
+            )
+            result.dialogues = empty_dialogues("dialogue_unavailable")
+    return result

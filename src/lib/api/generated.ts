@@ -857,6 +857,26 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** @enum {string} */
+        DueDialogueCode: "dialogue_quota_exceeded" | "generation_failed" | "genai_consent_required" | "generation_not_configured" | "unsupported_language" | "dialogue_unavailable";
+        /** DueDialogues */
+        DueDialogues: {
+            code: components["schemas"]["DueDialogueCode"] | null;
+            /** Deferred Card Ids */
+            deferred_card_ids: string[];
+            /** Items */
+            items: components["schemas"]["ReviewContext"][];
+            /** Prompt Version */
+            prompt_version: string;
+        };
+        /** DueReviewPage */
+        DueReviewPage: {
+            dialogues?: components["schemas"]["DueDialogues"] | null;
+            /** Items */
+            items: components["schemas"]["DueCard"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /**
          * ErrorBody
          * @description Machine-readable error data returned to API clients.
@@ -1072,13 +1092,6 @@ export interface components {
         Page_Deck_: {
             /** Items */
             items: components["schemas"]["Deck"][];
-            /** Next Cursor */
-            next_cursor: string | null;
-        };
-        /** Page[DueCard] */
-        Page_DueCard_: {
-            /** Items */
-            items: components["schemas"]["DueCard"][];
             /** Next Cursor */
             next_cursor: string | null;
         };
@@ -2373,6 +2386,7 @@ export interface operations {
                 deck_id?: string[] | null;
                 limit?: number;
                 cursor?: string | null;
+                include_dialogues?: boolean;
             };
             header?: never;
             path?: never;
@@ -2386,7 +2400,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Page_DueCard_"];
+                    "application/json": components["schemas"]["DueReviewPage"];
                 };
             };
             /** @description Validation Error */
