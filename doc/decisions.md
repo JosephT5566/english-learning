@@ -1201,3 +1201,15 @@ English example, synonyms, antonyms, and supplementary info when available. Both
 translations and saved example translations are omitted. Owned review currently omits the contexts record.
 In owned and guest review, the guidance copy is screen-reader only so the card stack can use the freed vertical space.
 Fetching contexts belongs to PR 5.
+
+## 2026-12-03: Wire owned review to dialogue generation (#123, PR 5)
+
+Signed-in English review opts into dialogues on the due GET. Usable AI scenes appear first.
+Review starts immediately with the returned cards. Only deferred IDs go to the background POST.
+A network failure, timeout or server error permits one retry for still-unflipped cards, except
+when generation is disabled. A successful HTTP response ends the attempt, including quota
+and fallback results. The first flip freezes that card's content and caption for the batch.
+
+A consent-required GET or POST displays the existing consent panel alongside the review.
+After a grant, review requests scenes once for still-unflipped cards without AI content.
+Setting production `DUE_DIALOGUE_SYNC_COUNT=0` is a maintainer deployment step.

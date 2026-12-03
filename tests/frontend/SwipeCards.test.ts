@@ -587,3 +587,21 @@ describe("contextual faces", () => {
     expect(front.querySelector("strong")).toBeNull();
   });
 });
+
+it("freezes the per-card context and caption on first flip", async () => {
+  const other = { ...toOwnedStudyCard(card), id: "other" };
+  const { container, rerender } = render(SwipeCards, {
+    contextual: true,
+    wordList: [toOwnedStudyCard(card), other],
+    contexts: { other: { ...dialogue, card_id: "other" } },
+    contextState: { [card.id]: "loading", other: "ready" },
+  });
+  const fronts = container.querySelectorAll(".card-front");
+  expect(fronts[0]).toHaveTextContent("Preparing a new scene");
+  expect(fronts[0]).not.toHaveTextContent("AI-generated");
+  expect(fronts[1]).toHaveTextContent("AI-generated");
+  await fireEvent.click(container.querySelector(".swipe--card")!);
+  await rerender({ contexts: { [card.id]: dialogue }, contextState: "ready" });
+  expect(fronts[0]).toHaveTextContent("Preparing a new scene");
+  expect(fronts[0]).not.toHaveTextContent("AI-generated");
+});

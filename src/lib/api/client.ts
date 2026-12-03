@@ -23,6 +23,8 @@ import {
   isDeck,
   isDeckPage,
   isDueCardPage,
+  isDueDialogues,
+  isDialogueResponse,
   isReviewResult,
   isSemanticSearchResponse,
   type ArchiveStatus,
@@ -36,7 +38,8 @@ import {
   type Deck,
   type DeckCreate,
   type DeckUpdate,
-  type DueCard,
+  type DueReviewPage,
+  type DialogueResponse,
   type Page,
   type ReviewResult,
   type ReviewSubmission,
@@ -824,11 +827,13 @@ export async function archiveCard(cardId: string): Promise<void> {
 export async function getDueReviews(
   targetLanguage: TargetLanguage,
   limit = 10,
-): Promise<Page<DueCard>> {
+  { includeDialogues = false } = {},
+): Promise<DueReviewPage> {
   const query = new URLSearchParams({
     target_language: targetLanguage,
     limit: String(limit),
   });
+  if (includeDialogues) query.set("include_dialogues", "true");
   const data = await authenticatedRequest(`/v1/reviews/due?${query}`);
   if (!isDueCardPage(data)) {
     throw new ApiClientError(
@@ -837,6 +842,33 @@ export async function getDueReviews(
       true,
     );
   }
+  if (
+    "dialogues" in data &&
+    data.dialogues != null &&
+    !isDueDialogues(
+      data.dialogues,
+      data.items.map((card) => card.id),
+    )
+  ) {
+    return { items: data.items, next_cursor: data.next_cursor };
+  }
+  return data;
+}
+
+export async function generateReviewDialogues(
+  cardIds: string[],
+): Promise<DialogueResponse> {
+  const data = await authenticatedRequest("/v1/reviews/dialogues", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ card_ids: cardIds }),
+  });
+  if (!isDialogueResponse(data, cardIds))
+    throw new ApiClientError(
+      "The review dialogue response was invalid.",
+      "invalid_response",
+      false,
+    );
   return data;
 }
 
