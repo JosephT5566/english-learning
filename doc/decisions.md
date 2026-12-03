@@ -1193,4 +1193,5 @@ malformed context uses the saved example and its translation, or the term when
 there is no example. The optional `contextState` controls the front hint:
 `fallback` (default) identifies a saved example, `loading` adds a non-blocking
 cue, and `ready` hides the hint. Owned review currently omits the record.
+In owned and guest review, the guidance copy is screen-reader only so the card stack can use the freed vertical space.
 Fetching contexts belongs to PR 5.

@@ -12,8 +12,8 @@ async function expectReviewToFitViewport(page: Page) {
     const review = document
       .querySelector(".review-page-container")!
       .getBoundingClientRect();
-    const guidance = document
-      .querySelector(".review-guidance")!
+    const progress = document
+      .querySelector(".review-progress")!
       .getBoundingClientRect();
     const cards = Array.from(
       document.querySelectorAll<HTMLElement>(".swipe--card"),
@@ -29,8 +29,12 @@ async function expectReviewToFitViewport(page: Page) {
       headerBottom: header.bottom,
       reviewTop: review.top,
       reviewBottom: review.bottom,
-      guidanceBottom: guidance.bottom,
-      cardTop: Math.min(...cardRects.map((rect) => rect.top)),
+      progressBottom: progress.bottom,
+      // The swipe container clips the upward offsets of the cards behind the first.
+      cardTop: Math.max(
+        cards[0].closest(".swipe")!.getBoundingClientRect().top,
+        Math.min(...cardRects.map((rect) => rect.top)),
+      ),
       cardBottom: card.bottom,
       cardWidth: card.width,
       cardHeight: card.height,
@@ -41,7 +45,7 @@ async function expectReviewToFitViewport(page: Page) {
   expect(bounds.overflow).toBeLessThanOrEqual(0);
   expect(bounds.reviewTop).toBeGreaterThanOrEqual(bounds.headerBottom - 1);
   expect(bounds.reviewBottom).toBeLessThanOrEqual(bounds.viewportHeight + 1);
-  expect(bounds.cardTop).toBeGreaterThanOrEqual(bounds.guidanceBottom + 16);
+  expect(bounds.cardTop).toBeGreaterThanOrEqual(bounds.progressBottom + 16);
   expect(bounds.cardBottom).toBeLessThanOrEqual(bounds.viewportHeight + 1);
   expect(bounds.cardHeight).toBeLessThanOrEqual(bounds.cardWidth * 1.26);
   expect(bounds.controlsBottom).toBeLessThanOrEqual(bounds.viewportHeight + 1);

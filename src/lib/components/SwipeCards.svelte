@@ -583,7 +583,7 @@
 			</span>
 		</div>
 	{:else}
-		<div class="review-guidance" id="review-guidance">
+		<div class="review-guidance sr-only" id="review-guidance">
 			<p>
 				{isTopCardBack
 					? 'Choose how well you remembered it.'
@@ -792,21 +792,6 @@
 		white-space: nowrap;
 		border: 0;
 	}
-	.review-guidance {
-		text-align: center;
-		color: #334155;
-		line-height: 1.35;
-		padding-bottom: 40px;
-	}
-	.review-guidance p {
-		font-weight: 700;
-	}
-	.review-guidance span {
-		display: block;
-		margin-top: 2px;
-		font-size: 0.8rem;
-		color: #64748b;
-	}
 	.swipe--status {
 		position: absolute;
 		top: 50%;
@@ -827,7 +812,7 @@
 		min-height: 0;
 		flex: 1;
 		max-height: min(500px, 112.5vw);
-		margin-top: 24px;
+		margin-top: 8px;
 		display: flex;
 		position: relative;
 		justify-content: center;
