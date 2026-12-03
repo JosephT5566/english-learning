@@ -1,7 +1,9 @@
 <svelte:options runes={true} />
 
 <script lang="ts">
-	import type { ReviewDecision } from '$lib/api/contracts';
+	import ContextFace from '$lib/components/ContextFace.svelte';
+	import { contextFaces } from '$lib/review/presentation';
+	import type { ReviewContext, ReviewDecision } from '$lib/api/contracts';
 	import type { CardAnswer, StudyCard } from '$lib/review/presentation';
 	import type { StudyDirection } from '$lib/types';
 	import { canAnswerCard } from '$lib/review/interaction';
@@ -18,12 +20,18 @@
 		onAnswer,
 		onComplete,
 		answerDisabled = false,
+		contextual = false,
+		contexts = {},
+		contextState = 'fallback',
 	}: {
 		wordList?: readonly StudyCard[];
 		studyDirection?: StudyDirection;
 		onAnswer?: (answer: CardAnswer) => void;
 		onComplete?: () => void;
 		answerDisabled?: boolean;
+		contextual?: boolean;
+		contexts?: Readonly<Record<string, ReviewContext | undefined>>;
+		contextState?: 'loading' | 'ready' | 'fallback';
 	} = $props();
 
 	let root: HTMLDivElement | undefined = $state(); // .swipe
@@ -579,7 +587,7 @@
 			<p>
 				{isTopCardBack
 					? 'Choose how well you remembered it.'
-					: 'Flip the card to reveal the answer.'}
+					: contextual ? 'Think of the meaning first, then flip.' : 'Flip the card to reveal the answer.'}
 			</p>
 			<span>{isTopCardBack ? 'Swipe or press 1–4' : 'Click, tap, or press Enter'}</span>
 		</div>
@@ -601,15 +609,20 @@
 
 		<div class="swipe--cards" bind:this={cardsWrap}>
 			{#each wordList as c, i (`${c.id ?? 'no-id'}-${i}`)}
-				{@const f = faceFront(c, studyDirection) as FrontFace}
-				{@const b = faceBack(c, studyDirection) as BackFace}
+				{@const faces = contextual ? contextFaces(c, contexts[c.id]) : null}
+				{@const direction = contextual ? 'EN_ZH' : studyDirection}
+				{@const f = faceFront(c, direction)}
+				{@const b = faceBack(c, direction)}
+				{@const description = contextual
+					? `review-guidance review-face-${i}-${isTopCardBack ? 'back' : 'front'}`
+					: 'review-guidance'}
 				<div
 					class="swipe--card rounded-2xl"
 					role="button"
 					tabindex={i === currentWordIndex ? 0 : -1}
 					aria-label={`${isTopCardBack && i === currentWordIndex ? 'Answer' : 'Question'} card for ${f.title}`}
 					aria-expanded={i === currentWordIndex ? isTopCardBack : false}
-					aria-describedby={i === currentWordIndex ? 'review-guidance' : undefined}
+					aria-describedby={i === currentWordIndex ? description : undefined}
 					aria-keyshortcuts="Enter Space 1 2 3 4"
 					aria-hidden={i !== currentWordIndex}
 					onkeydown={(event) => handleCardKeydown(event, i)}
@@ -617,7 +630,10 @@
 					<!-- 3D flip container -->
 					<div class="card-inner">
 						<!-- FRONT -->
-						<div class="card-face card-front bg-white p-2 pb-10">
+						<div
+							id={contextual ? `review-face-${i}-front` : undefined}
+							class="card-face card-front bg-white p-2 pb-10"
+						>
 							{#if f.chips?.length}
 								<div class="chips">
 									{#each f.chips as chip, idx (idx)}
@@ -635,15 +651,30 @@
 									{/each}
 								</div>
 							{/if}
-							<h2 class="headline">{f.title}</h2>
-							{#if f.phonics}<div class="hint">{f.phonics}</div>{/if}
+							{#if faces}
+								<ContextFace lines={faces.front} />
+							{:else}
+								<h2 class="headline">{f.title}</h2>
+								{#if f.phonics}<div class="hint">{f.phonics}</div>{/if}
+							{/if}
+							{#if contextual && contextState === 'loading' && (!faces || faces.savedExample)}
+								<div class="text-center text-xs text-slate-600" role="status">
+									<span aria-hidden="true" class="mr-1 inline-block size-3 rounded-full border-2 border-slate-300 border-t-slate-600 motion-safe:animate-spin"></span>Preparing a new scene…
+									<p>You can flip the card while this loads.</p>
+								</div>
+							{:else if faces?.savedExample && contextState === 'fallback'}
+								<p class="text-center text-xs text-slate-600">Using the example already on this card.</p>
+							{/if}
 							{#if f.lessonDate}
 								<div class="lesson-date chip bg-gray-100">{f.lessonDate}</div>
 							{/if}
 						</div>
 
 						<!-- BACK -->
-						<div class="card-face card-back bg-slate-300 px-4 py-10">
+						<div
+							id={contextual ? `review-face-${i}-back` : undefined}
+							class="card-face card-back bg-slate-300 px-4 py-10"
+						>
 							{#if b.supplementary}
 								<button
 									class={classNames(
@@ -679,12 +710,14 @@
 							{/if}
 
 							<h2 class="headline">{b.title}</h2>
-							{#if b.head}<div class="ipa">{b.head}</div>{/if}
+							{#if faces && f.phonics}<div class="ipa">{f.phonics}</div>
+							{:else if b.head}<div class="ipa">{b.head}</div>{/if}
 							{#if b.subtitle}<div class="subtitle">{b.subtitle}</div>{/if}
 							{#if f.lessonDate}
 								<div class="lesson-date chip bg-gray-100">{f.lessonDate}</div>
 							{/if}
-							{#if b.example}<p class="example">{b.example}</p>{/if}
+							{#if faces}<ContextFace lines={faces.back} translated />
+							{:else if !contextual && b.example}<p class="example">{b.example}</p>{/if}
 							<div class="rows">
 								{#if b.syns.length}
 									<div class="row">

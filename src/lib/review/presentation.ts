@@ -1,5 +1,9 @@
 import type { components } from "$lib/api/generated";
-import type { DueCard, ReviewDecision } from "$lib/api/contracts";
+import type {
+  DueCard,
+  ReviewContext,
+  ReviewDecision,
+} from "$lib/api/contracts";
 
 export type StudyCard = Readonly<
   Pick<
@@ -67,4 +71,128 @@ export function toPublicStudyCard(
   card: components["schemas"]["PublicReviewCard"],
 ): StudyCard {
   return { ...contentFields(card), targetLanguage: card.target_language };
+}
+
+type Segment = { text: string; bold: boolean };
+type Span = { start: number; end: number };
+export type ContextLine = { speaker?: "A" | "B"; segments: Segment[] };
+
+const plain = (text: string): Segment[] => [{ text, bold: false }];
+
+// Provider ranges are half-open Unicode code point offsets, like Python slices.
+export function boldSegments(text: string, spans: readonly Span[]): Segment[] {
+  if (!spans.length) return plain(text);
+  const chars = Array.from(text);
+  const segments: Segment[] = [];
+  let cursor = 0;
+  for (const { start, end } of [...spans].sort((a, b) => a.start - b.start)) {
+    if (
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < cursor ||
+      end <= start ||
+      end > chars.length
+    )
+      return plain(text);
+    if (cursor < start)
+      segments.push({ text: chars.slice(cursor, start).join(""), bold: false });
+    segments.push({ text: chars.slice(start, end).join(""), bold: true });
+    cursor = end;
+  }
+  if (cursor < chars.length)
+    segments.push({ text: chars.slice(cursor).join(""), bold: false });
+  return segments;
+}
+
+export function exampleSegments(text: string, term: string): Segment[] {
+  if (!term.trim()) return plain(text);
+  const literal = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(
+    `(?<![\\p{L}\\p{M}\\p{N}_])(${literal})(?![\\p{L}\\p{M}\\p{N}_])`,
+    "giu",
+  );
+  return text
+    .split(pattern)
+    .flatMap((part, index) =>
+      part ? [{ text: part, bold: index % 2 === 1 }] : [],
+    );
+}
+
+function hasText(value: unknown): value is string {
+  return typeof value === "string" && !!value.trim();
+}
+
+type ContextFaces = {
+  front: ContextLine[];
+  back: ContextLine[];
+  savedExample: boolean;
+};
+
+export function contextFaces(
+  card: StudyCard,
+  context?: ReviewContext,
+): ContextFaces | null {
+  const content = context?.content;
+  const front: ContextLine[] = [];
+  if (
+    context?.card_id === card.id &&
+    content &&
+    typeof content === "object" &&
+    hasText(content.translation) &&
+    Array.isArray(content.target_spans)
+  ) {
+    if (
+      context.kind === "dialogue" &&
+      "turns" in content &&
+      Array.isArray(content.turns) &&
+      content.turns.length >= 2 &&
+      content.turns.length <= 4 &&
+      content.turns.every(
+        (turn) => hasText(turn?.speaker) && hasText(turn.text),
+      )
+    ) {
+      content.turns.forEach((turn, i) =>
+        front.push({
+          speaker: i % 2 === 0 ? "A" : "B",
+          segments: boldSegments(
+            turn.text,
+            content.target_spans.filter((span) => span?.turn_index === i),
+          ),
+        }),
+      );
+    } else if (
+      context.kind === "sentences" &&
+      "sentences" in content &&
+      Array.isArray(content.sentences) &&
+      content.sentences.every(hasText)
+    ) {
+      content.sentences.forEach((text, i) =>
+        front.push({
+          segments: boldSegments(
+            text,
+            content.target_spans.filter((span) => span?.sentence_index === i),
+          ),
+        }),
+      );
+    }
+    if (front.length) {
+      const lines = content.translation.split(/\r?\n/);
+      return {
+        front,
+        back: lines.map((line, i) => ({
+          speaker: lines.length === front.length ? front[i].speaker : undefined,
+          segments: plain(line),
+        })),
+        savedExample: false,
+      };
+    }
+  }
+  if (!hasText(card.example_sentence)) return null;
+  return {
+    front: [{ segments: exampleSegments(card.example_sentence, card.term) }],
+    back: hasText(card.example_translation)
+      ? [{ segments: plain(card.example_translation) }]
+      : [],
+    savedExample: true,
+  };
 }

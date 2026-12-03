@@ -323,6 +323,7 @@
         {Math.min(answers.length + 1, cards.length)} / {cards.length}
       </p>
       <SwipeCards
+        contextual
         wordList={studyCards}
         onAnswer={recordAnswer}
         answerDisabled={!$canWrite || replayInProgress}

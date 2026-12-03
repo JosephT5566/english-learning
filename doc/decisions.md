@@ -1179,3 +1179,14 @@ measures the budget.
 - POST passes a 25-second deadline to the provider. Japanese due pages return HTTP 200
   with `unsupported_language` when the caller requests dialogues.
   Credential acquisition and streaming response reads can exceed the GET and POST deadlines.
+
+## 2026-12-03: Option A review card faces (#123, PR 4)
+
+Owned review enables the `SwipeCards` flag `contextual` (default false). Its optional
+`contexts` record is keyed by card ID. Dialogue uses A/B bubbles, sentences use
+paragraphs, and the back pairs the meaning with the translation. An absent or
+malformed context uses the saved example and its translation, or the term when
+there is no example. The optional `contextState` controls the front hint:
+`fallback` (default) identifies a saved example, `loading` adds a non-blocking
+cue, and `ready` hides the hint. Owned review currently omits the record.
+Fetching contexts belongs to PR 5.

@@ -25,6 +25,7 @@ async function expectReviewToFitViewport(page: Page) {
       .getBoundingClientRect();
     return {
       viewportHeight: window.innerHeight,
+      overflow: document.documentElement.scrollWidth - innerWidth,
       headerBottom: header.bottom,
       reviewTop: review.top,
       reviewBottom: review.bottom,
@@ -37,6 +38,7 @@ async function expectReviewToFitViewport(page: Page) {
     };
   });
 
+  expect(bounds.overflow).toBeLessThanOrEqual(0);
   expect(bounds.reviewTop).toBeGreaterThanOrEqual(bounds.headerBottom - 1);
   expect(bounds.reviewBottom).toBeLessThanOrEqual(bounds.viewportHeight + 1);
   expect(bounds.cardTop).toBeGreaterThanOrEqual(bounds.guidanceBottom + 16);

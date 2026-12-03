@@ -89,3 +89,11 @@ it("starts a fresh review without consuming a historical replay result", async (
   ).not.toBeInTheDocument();
   expect(api.getDueReviews).toHaveBeenCalledTimes(1);
 });
+
+it("shows the owned card's saved example before the flip", async () => {
+  const { container } = render(OwnedReview, { ownerId: 1 });
+  await screen.findByText("Using the example already on this card.");
+  expect(container.querySelector(".card-front strong")).toHaveTextContent(
+    card.term,
+  );
+});

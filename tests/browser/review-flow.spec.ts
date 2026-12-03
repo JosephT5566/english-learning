@@ -31,6 +31,7 @@ for (const width of [1280, 390]) {
           ...data,
           items: Array.from({ length: 10 }, (_, index) => ({
             ...data.items[0],
+            example_translation: "這個服務有韌性。",
             id: `aaaaaaaa-aaaa-4aaa-8aaa-${String(index + 1).padStart(12, "0")}`,
           })),
           next_cursor: "more-due-cards",
@@ -41,12 +42,22 @@ for (const width of [1280, 390]) {
     for (let index = 0; index < 10; index++) {
       const active = page.locator('.swipe--card[aria-hidden="false"]');
       await expect(active).toBeVisible();
+      await expect(active.locator(".card-front p").first()).toHaveText(
+        "The service is resilient to retries.",
+      );
+      await expect(active.locator(".card-front strong")).toHaveText(
+        "resilient",
+      );
       await expect(async () => {
         await active.press("Enter");
         await expect(active).toHaveAttribute("aria-expanded", "true", {
           timeout: 100,
         });
       }).toPass({ intervals: [200], timeout: 3000 });
+      await expect(active.locator(".card-back h2")).toHaveText("有復原力的");
+      await expect(active.locator(".card-back p").first()).toHaveText(
+        "這個服務有韌性。",
+      );
       const answer = page.getByRole("button", { name: "Knew it", exact: true });
       await expect(answer).toBeEnabled();
       await answer.click();
@@ -541,6 +552,7 @@ for (const staleStatus of [200, 401]) {
               items: json.items.map((card: { term: string }) => ({
                 ...card,
                 term: "old-account-card",
+                example_sentence: "Example from the old account.",
               })),
             },
           });
@@ -554,6 +566,7 @@ for (const staleStatus of [200, 401]) {
             items: json.items.map((card: { term: string }) => ({
               ...card,
               term: "new-account-card",
+              example_sentence: "Example from the new account.",
             })),
           },
         });
@@ -564,7 +577,7 @@ for (const staleStatus of [200, 401]) {
     await expect.poll(() => reads).toBe(1);
     await signInAs(page, "new-account");
     await expect(
-      page.getByText("new-account-card", { exact: true }),
+      page.getByText("Example from the new account.", { exact: true }),
     ).toBeVisible();
     const staleResponse = page.waitForResponse(
       (response) =>
@@ -576,10 +589,10 @@ for (const staleStatus of [200, 401]) {
     await expect.poll(() => reads).toBe(2);
     await page.waitForTimeout(250);
     await expect(
-      page.getByText("new-account-card", { exact: true }),
+      page.getByText("Example from the new account.", { exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByText("old-account-card", { exact: true }),
+      page.getByText("Example from the old account.", { exact: true }),
     ).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: /Account menu for/ }),

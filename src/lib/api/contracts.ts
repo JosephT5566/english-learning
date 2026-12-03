@@ -1,6 +1,7 @@
 import type { components, operations } from "./generated";
 
 export type TargetLanguage = components["schemas"]["Deck"]["target_language"];
+export type ReviewContext = components["schemas"]["ReviewContext"];
 export type ReviewDecision =
   components["schemas"]["ReviewSubmissionItem"]["decision"];
 export type ArchiveStatus = "active" | "archived";
