@@ -445,7 +445,9 @@ describe("contextual faces", () => {
     expect(
       [...back.querySelectorAll(".chips .chip")].map((el) => el.textContent),
     ).toEqual(["adjective", "backend"]);
-    expect(back.querySelector(".lesson-date")).toHaveTextContent(
+    const lessonDate = back.querySelector(".lesson-date");
+    expect(lessonDate).not.toHaveClass("contextual-date");
+    expect(lessonDate).toHaveTextContent(
       new Date(card.learned_on!).toLocaleDateString("zh-TW"),
     );
     expect(back.querySelector(".rows")).toHaveTextContent(

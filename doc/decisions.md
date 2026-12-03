@@ -1194,7 +1194,8 @@ appears in the lesson date's `zh-TW` locale format, pending confirmation of the 
 format. A null date leaves the caption as “AI-generated” alone.
 
 The contextual front keeps the learner focused on the scene. Part-of-speech and note chips,
-tags, and the lesson date appear only on the back. The English term sits above the Chinese
+tags, and the lesson date appear only on the back. The contextual lesson date stays pinned to the
+bottom-left corner of the back and remains visible while the rest of the face scrolls. The English term sits above the Chinese
 meaning, the sole headline. The back keeps the pronunciation, English definition, saved
 English example, synonyms, antonyms, and supplementary info when available. Both generated
 translations and saved example translations are omitted. Owned review currently omits the contexts record.

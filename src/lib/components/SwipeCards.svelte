@@ -683,6 +683,7 @@
 						<div
 							id={contextual ? `review-face-${i}-back` : undefined}
 							class="card-face card-back bg-slate-300 px-4 py-10"
+							class:dated-contextual-back={contextual && b.lessonDate}
 						>
 							{#if b.supplementary}
 								<button
@@ -718,36 +719,43 @@
 								</button>
 							{/if}
 
-							{#if contextual}
-								{@render labels(f)}
-								<header class="text-center font-sans text-base [overflow-wrap:anywhere]">
-									{c.term}
+							{#snippet backContent()}
+								{#if contextual}
+									{@render labels(f)}
+									<header class="text-center font-sans text-base [overflow-wrap:anywhere]">
+										{c.term}
+										<h2 class="headline">{b.title}</h2>
+									</header>
+								{:else}
 									<h2 class="headline">{b.title}</h2>
-								</header>
+								{/if}
+								{#if contextual && f.phonics}<div class="ipa">{f.phonics}</div>
+								{:else if b.head}<div class="ipa">{b.head}</div>{/if}
+								{#if b.subtitle}<div class="subtitle">{b.subtitle}</div>{/if}
+								{#if b.example}<p class="example">{b.example}</p>{/if}
+								<div class="rows">
+									{#if b.syns.length}
+										<div class="row">
+											<span>Syn</span>
+											{#each b.syns as s, idx (idx)}<span class="pill">{s}</span>{/each}
+										</div>
+									{/if}
+									{#if b.ants.length}
+										<div class="row">
+											<span>Ant</span>
+											{#each b.ants as a, idx (idx)}<span class="pill">{a}</span>{/each}
+										</div>
+									{/if}
+								</div>
+							{/snippet}
+							{#if contextual && b.lessonDate}
+								<div class="back-content">{@render backContent()}</div>
 							{:else}
-								<h2 class="headline">{b.title}</h2>
+								{@render backContent()}
 							{/if}
-							{#if contextual && f.phonics}<div class="ipa">{f.phonics}</div>
-							{:else if b.head}<div class="ipa">{b.head}</div>{/if}
-							{#if b.subtitle}<div class="subtitle">{b.subtitle}</div>{/if}
 							{#if b.lessonDate}
-								<div class="lesson-date chip bg-gray-100" class:contextual-date={contextual}>{b.lessonDate}</div>
+								<div class="lesson-date chip bg-gray-100">{b.lessonDate}</div>
 							{/if}
-							{#if b.example}<p class="example">{b.example}</p>{/if}
-							<div class="rows">
-								{#if b.syns.length}
-									<div class="row">
-										<span>Syn</span>
-										{#each b.syns as s, idx (idx)}<span class="pill">{s}</span>{/each}
-									</div>
-								{/if}
-								{#if b.ants.length}
-									<div class="row">
-										<span>Ant</span>
-										{#each b.ants as a, idx (idx)}<span class="pill">{a}</span>{/each}
-									</div>
-								{/if}
-							</div>
 						</div>
 					</div>
 				</div>
@@ -928,11 +936,20 @@
 		gap: 6px;
 		flex-wrap: wrap;
 	}
-	.contextual-date {
-		position: static;
-		order: 1;
-		align-self: flex-start;
-		margin-top: auto;
+	.dated-contextual-back {
+		overflow: hidden;
+	}
+	.back-content {
+		width: 100%;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: inherit;
+	}
+	.back-content > :global(*) {
+		flex-shrink: 0;
 	}
 	.chips {
 		display: flex;

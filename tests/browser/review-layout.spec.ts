@@ -68,3 +68,81 @@ test("review card stack uses the shell height on desktop and mobile", async ({
   await page.setViewportSize({ width: 390, height: 844 });
   await expectReviewToFitViewport(page);
 });
+
+for (const width of [390, 1280]) {
+  test(`dense back keeps the lesson date in view at ${width}px`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await seedSignedIn(page, `review-layout-date-${width}`);
+    await page.route("**/v1/reviews/due?*", async (route) => {
+      const response = await route.fetch();
+      const due = await response.json();
+      await route.fulfill({
+        response,
+        json: {
+          ...due,
+          items: [
+            {
+              ...due.items[0],
+              meaning: "遇到困難之後能夠恢復的。".repeat(12),
+              target_language_definition:
+                "Able to recover after a setback. ".repeat(12),
+              example_sentence:
+                "The resilient team recovered after a difficult season. ".repeat(
+                  12,
+                ),
+              synonyms: ["robust", "strong", "adaptable"],
+              antonyms: ["fragile", "vulnerable", "weak"],
+              learned_on: "2026-12-03",
+            },
+          ],
+          next_cursor: null,
+        },
+      });
+    });
+    await page.goto(new URL("review", baseURL).href);
+    await expectReviewToFitViewport(page);
+    const card = page.locator(".swipe--card");
+    await card.click();
+    await expect(card).toHaveAttribute("aria-expanded", "true");
+    const back = card.locator(".card-back");
+    await back.evaluate(async (face) => {
+      await Promise.all(
+        face
+          .parentElement!.getAnimations()
+          .map((animation) => animation.finished),
+      );
+    });
+
+    const date = back.locator(".lesson-date");
+    await expect(date).toBeVisible();
+    const faceBox = (await back.boundingBox())!;
+    const dateBox = (await date.boundingBox())!;
+    expect(dateBox.x - faceBox.x).toBeCloseTo(10, 0);
+    expect(faceBox.y + faceBox.height - dateBox.y - dateBox.height).toBeCloseTo(
+      10,
+      0,
+    );
+    expect(dateBox.y).toBeGreaterThan(faceBox.y);
+    expect(dateBox.x + dateBox.width).toBeLessThan(faceBox.x + faceBox.width);
+
+    const content = back.locator(".back-content");
+    const contentBox = (await content.boundingBox())!;
+    expect(contentBox.y + contentBox.height).toBeLessThanOrEqual(dateBox.y);
+    const heading = back.locator("h2");
+    const headingBefore = (await heading.boundingBox())!;
+    await content.evaluate((body) => {
+      body.scrollTop = body.scrollHeight;
+    });
+    expect((await heading.boundingBox())!.y).toBeLessThan(headingBefore.y);
+    expect(await date.boundingBox()).toEqual(dateBox);
+    await expectReviewToFitViewport(page);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollHeight - innerHeight,
+      ),
+    ).toBeLessThanOrEqual(1);
+  });
+}
