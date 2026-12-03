@@ -409,10 +409,18 @@ describe("contextual faces", () => {
     });
     expect(view.container.innerHTML).toBe(before);
   });
-  it("pairs labelled dialogue turns with translated bubbles after flipping", async () => {
-    const { front, back, container } = scene(dialogue);
+  it("flips a labelled dialogue to the saved English-to-Chinese answer", async () => {
+    const { front, back, container } = scene(
+      {
+        ...dialogue,
+        generated_on: "2026-12-03",
+      },
+      {},
+      "ready",
+    );
     expect(front.querySelector("strong")).toHaveTextContent("resilient");
-    expect(front).toHaveTextContent("adjective");
+    expect(front.querySelector(".chips, .lesson-date")).toBeNull();
+    expect(front).toHaveTextContent("AI-generated · 2026/12/3");
     expect(
       [...front.querySelectorAll(".bubble")].map((el) =>
         el.textContent?.trim(),
@@ -423,12 +431,52 @@ describe("contextual faces", () => {
     await fireEvent.click(container.querySelector(".swipe--card")!);
     expect(grade).toBeEnabled();
     expect(back.querySelector("h2")).toHaveTextContent(card.meaning);
+    expect(back.querySelectorAll("h2")).toHaveLength(1);
+    expect(back.querySelector("header")).toHaveTextContent(
+      /^resilient\s*有復原力的$/,
+    );
+    expect(back.querySelector(".ipa")).toHaveTextContent(card.pronunciation!);
+    expect(back.querySelector(".subtitle")).toHaveTextContent(
+      card.target_language_definition!,
+    );
+    expect(back.querySelector(".example")).toHaveTextContent(
+      card.example_sentence!,
+    );
     expect(
-      [...back.querySelectorAll(".bubble")].map((el) => el.textContent?.trim()),
-    ).toEqual(["A 準備好了嗎？", "B 保持韌性。"]);
+      [...back.querySelectorAll(".chips .chip")].map((el) => el.textContent),
+    ).toEqual(["adjective", "backend"]);
+    expect(back.querySelector(".lesson-date")).toHaveTextContent(
+      new Date(card.learned_on!).toLocaleDateString("zh-TW"),
+    );
+    expect(back.querySelector(".rows")).toHaveTextContent(
+      /Syn.*robust.*Ant.*fragile/,
+    );
+    expect(back.querySelector(".bubble")).toBeNull();
+    for (const translation of [
+      "準備好了嗎？",
+      "保持韌性。",
+      "這個服務有韌性。",
+    ]) {
+      expect(back).not.toHaveTextContent(translation);
+    }
   });
-  it("keeps each speaker's first label on both faces", () => {
-    const { front, back } = scene({
+  it("labels cached content with no generation date", () => {
+    const { front } = scene({ ...dialogue, source: "cached" }, {}, "ready");
+    expect(front).toHaveTextContent(/AI-generated$/);
+  });
+  it.each(["loading", "fallback"] as const)(
+    "omits stale attribution while %s",
+    (state) => {
+      const { front } = scene(
+        { ...dialogue, generated_on: "2026-12-03" },
+        {},
+        state,
+      );
+      expect(front).not.toHaveTextContent(/AI-generated|2026\/12\/3/);
+    },
+  );
+  it("keeps each speaker's first label throughout the dialogue", () => {
+    const { front } = scene({
       ...dialogue,
       content: {
         turns: [
@@ -440,39 +488,11 @@ describe("contextual faces", () => {
         target_spans: [],
       },
     });
-    for (const face of [front, back]) {
-      expect(
-        [...face.querySelectorAll(".bubble span")].map((el) =>
-          el.textContent.trim(),
-        ),
-      ).toEqual(["A", "A", "B"]);
-    }
-  });
-  it.each([
-    ["One.\n", ".sentence", ["One."]],
-    [" One. \n  \n Two. ", ".bubble", ["A One.", "B Two."]],
-  ] as const)(
-    "ignores blank translation lines in %j",
-    (translation, selector, expected) => {
-      const { back } = scene({
-        ...dialogue,
-        content: { ...dialogue.content, translation },
-      });
-      expect(
-        [...back.querySelectorAll(selector)].map((el) => el.textContent),
-      ).toEqual(expected);
-      expect(back.querySelectorAll("[lang='zh-Hant'] p")).toHaveLength(
-        expected.length,
-      );
-    },
-  );
-  it("leaves unpaired translation lines as paragraphs", () => {
-    const { back } = scene({
-      ...dialogue,
-      content: { ...dialogue.content, translation: "整段翻譯。" },
-    });
-    expect(back.querySelector("p")).toHaveTextContent("整段翻譯。");
-    expect(back.querySelector(".bubble")).toBeNull();
+    expect(
+      [...front.querySelectorAll(".bubble span")].map((el) =>
+        el.textContent.trim(),
+      ),
+    ).toEqual(["A", "A", "B"]);
   });
   it("renders sentence paragraphs and escapes markup", () => {
     const { front, back } = scene({
@@ -487,7 +507,7 @@ describe("contextual faces", () => {
     expect(front.querySelector("strong")).toHaveTextContent("resilient");
     expect(front.querySelectorAll("p")[1]).toHaveTextContent("<img>");
     expect(front.querySelector("img, .bubble")).toBeNull();
-    expect(back.querySelectorAll("p")[1]).toHaveTextContent("圖片");
+    expect(back).not.toHaveTextContent(/保持韌性。|圖片/);
     expect(back.querySelector(".bubble")).toBeNull();
   });
   it.each([
@@ -525,8 +545,13 @@ describe("contextual faces", () => {
     const { front, back } = scene(context);
     expect(front.querySelector("strong")).toHaveTextContent("resilient");
     expect(front).toHaveTextContent("Using the example already on this card.");
-    expect(back).toHaveTextContent("這個服務有韌性。");
-    expect(back).not.toHaveTextContent(card.example_sentence!);
+    expect(front.querySelector(".chips, .lesson-date")).toBeNull();
+    expect(front).not.toHaveTextContent("AI-generated");
+    expect(back).not.toHaveTextContent("這個服務有韌性。");
+    expect(back.querySelector(".example")).toHaveTextContent(
+      card.example_sentence!,
+    );
+    expect(back.querySelectorAll(".chips")).toHaveLength(2);
     expect(back).toHaveTextContent("robust");
   });
   it("shows the term without a saved example", () => {

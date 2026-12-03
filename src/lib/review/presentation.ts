@@ -127,7 +127,6 @@ function hasText(value: unknown): value is string {
 
 type ContextFaces = {
   front: ContextLine[];
-  back: ContextLine[];
   savedExample: boolean;
 };
 
@@ -187,27 +186,11 @@ export function contextFaces(
         }),
       );
     }
-    if (front.length) {
-      const lines = content.translation
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean);
-      return {
-        front,
-        back: lines.map((line, i) => ({
-          speaker: lines.length === front.length ? front[i].speaker : undefined,
-          segments: plain(line),
-        })),
-        savedExample: false,
-      };
-    }
+    if (front.length) return { front, savedExample: false };
   }
   if (!hasText(card.example_sentence)) return null;
   return {
     front: [{ segments: exampleSegments(card.example_sentence, card.term) }],
-    back: hasText(card.example_translation)
-      ? [{ segments: plain(card.example_translation) }]
-      : [],
     savedExample: true,
   };
 }

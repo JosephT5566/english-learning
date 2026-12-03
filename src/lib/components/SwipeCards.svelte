@@ -607,9 +607,30 @@
 			</span>
 		</div>
 
+		{#snippet labels(f: FrontFace)}
+			{#if f.chips?.length}
+				<div class="chips">
+					{#each f.chips as chip, idx (idx)}
+						<span
+							class={classNames('chip', idx === 0 ? 'bg-orange-200' : 'bg-gray-100')}
+							>{chip}</span
+						>
+					{/each}
+				</div>
+			{/if}
+			{#if f.tags?.length}
+				<div class="chips mt-2">
+					{#each f.tags as tag, idx (idx)}
+						<span class={classNames('chip', 'bg-gray-100')}>{tag}</span>
+					{/each}
+				</div>
+			{/if}
+		{/snippet}
+
 		<div class="swipe--cards" bind:this={cardsWrap}>
 			{#each wordList as c, i (`${c.id ?? 'no-id'}-${i}`)}
-				{@const faces = contextual ? contextFaces(c, contexts[c.id]) : null}
+				{@const context = contextual ? contexts[c.id] : undefined}
+				{@const faces = contextual ? contextFaces(c, context) : null}
 				{@const direction = contextual ? 'EN_ZH' : studyDirection}
 				{@const f = faceFront(c, direction)}
 				{@const b = faceBack(c, direction)}
@@ -634,23 +655,7 @@
 							id={contextual ? `review-face-${i}-front` : undefined}
 							class="card-face card-front bg-white p-2 pb-10"
 						>
-							{#if f.chips?.length}
-								<div class="chips">
-									{#each f.chips as chip, idx (idx)}
-										<span
-											class={classNames('chip', idx === 0 ? 'bg-orange-200' : 'bg-gray-100')}
-											>{chip}</span
-										>
-									{/each}
-								</div>
-							{/if}
-							{#if f.tags?.length}
-								<div class="chips mt-2">
-									{#each f.tags as tag, idx (idx)}
-										<span class={classNames('chip', 'bg-gray-100')}>{tag}</span>
-									{/each}
-								</div>
-							{/if}
+							{#if !contextual}{@render labels(f)}{/if}
 							{#if faces}
 								<ContextFace lines={faces.front} />
 							{:else}
@@ -662,10 +667,14 @@
 									<span aria-hidden="true" class="mr-1 inline-block size-3 rounded-full border-2 border-slate-300 border-t-slate-600 motion-safe:animate-spin"></span>Preparing a new scene…
 									<p>You can flip the card while this loads.</p>
 								</div>
+							{:else if contextState === 'ready' && faces && !faces.savedExample && (context?.source === 'generated' || context?.source === 'cached')}
+								<p class="text-center text-xs text-slate-600">
+									AI-generated{context.generated_on ? ' · ' + new Date(context.generated_on + 'T00:00:00').toLocaleDateString('zh-TW') : ''}
+								</p>
 							{:else if faces?.savedExample && contextState === 'fallback'}
 								<p class="text-center text-xs text-slate-600">Using the example already on this card.</p>
 							{/if}
-							{#if f.lessonDate}
+							{#if !contextual && f.lessonDate}
 								<div class="lesson-date chip bg-gray-100">{f.lessonDate}</div>
 							{/if}
 						</div>
@@ -709,15 +718,22 @@
 								</button>
 							{/if}
 
-							<h2 class="headline">{b.title}</h2>
-							{#if faces && f.phonics}<div class="ipa">{f.phonics}</div>
+							{#if contextual}
+								{@render labels(f)}
+								<header class="text-center font-sans text-base [overflow-wrap:anywhere]">
+									{c.term}
+									<h2 class="headline">{b.title}</h2>
+								</header>
+							{:else}
+								<h2 class="headline">{b.title}</h2>
+							{/if}
+							{#if contextual && f.phonics}<div class="ipa">{f.phonics}</div>
 							{:else if b.head}<div class="ipa">{b.head}</div>{/if}
 							{#if b.subtitle}<div class="subtitle">{b.subtitle}</div>{/if}
-							{#if f.lessonDate}
-								<div class="lesson-date chip bg-gray-100">{f.lessonDate}</div>
+							{#if b.lessonDate}
+								<div class="lesson-date chip bg-gray-100" class:contextual-date={contextual}>{b.lessonDate}</div>
 							{/if}
-							{#if faces}<ContextFace lines={faces.back} translated />
-							{:else if !contextual && b.example}<p class="example">{b.example}</p>{/if}
+							{#if b.example}<p class="example">{b.example}</p>{/if}
 							<div class="rows">
 								{#if b.syns.length}
 									<div class="row">
@@ -911,6 +927,12 @@
 		display: flex;
 		gap: 6px;
 		flex-wrap: wrap;
+	}
+	.contextual-date {
+		position: static;
+		order: 1;
+		align-self: flex-start;
+		margin-top: auto;
 	}
 	.chips {
 		display: flex;

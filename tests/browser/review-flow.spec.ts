@@ -55,8 +55,8 @@ for (const width of [1280, 390]) {
         });
       }).toPass({ intervals: [200], timeout: 3000 });
       await expect(active.locator(".card-back h2")).toHaveText("有復原力的");
-      await expect(active.locator(".card-back p").first()).toHaveText(
-        "這個服務有韌性。",
+      await expect(active.locator(".card-back header")).toContainText(
+        "resilient",
       );
       const answer = page.getByRole("button", { name: "Knew it", exact: true });
       await expect(answer).toBeEnabled();
@@ -577,7 +577,9 @@ for (const staleStatus of [200, 401]) {
     await expect.poll(() => reads).toBe(1);
     await signInAs(page, "new-account");
     await expect(
-      page.getByText("Example from the new account.", { exact: true }),
+      page
+        .locator(".card-front")
+        .getByText("Example from the new account.", { exact: true }),
     ).toBeVisible();
     const staleResponse = page.waitForResponse(
       (response) =>
@@ -589,7 +591,9 @@ for (const staleStatus of [200, 401]) {
     await expect.poll(() => reads).toBe(2);
     await page.waitForTimeout(250);
     await expect(
-      page.getByText("Example from the new account.", { exact: true }),
+      page
+        .locator(".card-front")
+        .getByText("Example from the new account.", { exact: true }),
     ).toBeVisible();
     await expect(
       page.getByText("Example from the old account.", { exact: true }),

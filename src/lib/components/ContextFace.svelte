@@ -1,16 +1,12 @@
 <script lang="ts">
   import type { ContextLine } from "$lib/review/presentation";
 
-  let {
-    lines,
-    translated = false,
-  }: { lines: ContextLine[]; translated?: boolean } = $props();
+  let { lines }: { lines: ContextLine[] } = $props();
 </script>
 
 {#if lines.length}
   <div
     class="my-auto flex w-full flex-col gap-2 px-1 py-2 text-left text-slate-800 [overflow-wrap:anywhere]"
-    lang={translated ? "zh-Hant" : undefined}
   >
     {#each lines as line, index (index)}
       <p
@@ -45,9 +41,6 @@
     align-self: flex-end;
     border-radius: 1rem 1rem 0.375rem 1rem;
     background: color-mix(in srgb, var(--color-theme-2) 22%, white);
-  }
-  :lang(zh-Hant).bubble {
-    font-size: 0.875rem;
   }
   .sentence {
     margin: 0.25rem 0.5rem;

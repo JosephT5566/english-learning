@@ -82,7 +82,7 @@ afterEach(() => {
 
 async function startReplay() {
   const { container } = render(OwnedReview, { ownerId: 1 });
-  await screen.findByText("resilient", { exact: true });
+  await screen.findByRole("button", { name: "Question card for resilient" });
   await fireEvent.click(container.querySelector(".swipe--card")!);
   vi.useFakeTimers({
     toFake: [

@@ -54,7 +54,7 @@ beforeEach(() => {
 });
 it("retains answered cards as fixed-TTL pending and disables submission on expiry", async () => {
   const { container } = render(OwnedReview, { ownerId: 1 });
-  await screen.findByText("resilient", { exact: true });
+  await screen.findByRole("button", { name: "Question card for resilient" });
   await fireEvent.click(container.querySelector(".swipe--card")!);
   await fireEvent.click(screen.getByRole("button", { name: "Knew it" }));
   await waitFor(() => expect(get(pendingReviewInfo).count).toBe(1));
@@ -83,7 +83,7 @@ it("starts a fresh review without consuming a historical replay result", async (
     },
   });
   render(OwnedReview, { ownerId: 1 });
-  await screen.findByText("resilient", { exact: true });
+  await screen.findByRole("button", { name: "Question card for resilient" });
   expect(
     screen.queryByText("Your review batch is saved!"),
   ).not.toBeInTheDocument();
