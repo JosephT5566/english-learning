@@ -449,8 +449,9 @@ def test_review_during_generation_does_not_cache_old_context(
     assert usage(migrated_database_engine) == [(NOW.date(), 1)]
 
 
+@pytest.mark.parametrize("method", ["POST", "GET"])
 def test_consent_lock_held_at_reservation(
-    api_client, provider, migrated_database_engine, monkeypatch
+    api_client, provider, migrated_database_engine, monkeypatch, method
 ):
     reserve = review_dialogue_routes.reserve_quota
     withdrawal = []
@@ -472,7 +473,14 @@ def test_consent_lock_held_at_reservation(
 
     monkeypatch.setattr(review_dialogue_routes, "reserve_quota", attempt_withdrawal)
     output(provider, sentence())
-    post(api_client, CARD).raise_for_status()
+    if method == "GET":
+        api_client.get(
+            "/v1/reviews/due",
+            headers=bearer(api_client, "fixture-token"),
+            params={"target_language": "en", "include_dialogues": True},
+        ).raise_for_status()
+    else:
+        post(api_client, CARD).raise_for_status()
     assert withdrawal == ["blocked"]
     assert len(provider.calls) == 1
 

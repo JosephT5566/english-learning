@@ -415,6 +415,9 @@ def generate_claimed(
     settings = request.app.state.settings
     claimed_cards = [cards[key] for key in claims]
     batch = generation_request(claimed_cards)
+    if time.monotonic() >= deadline:
+        session.rollback()
+        return "generation_failed"
     with dispatched_claims(session, owner_id, claims.values()):
         try:
             result = request.app.state.generation_provider.generate(
@@ -503,6 +506,8 @@ def due_dialogues(
 ):
     if target_language != "en":
         return empty_dialogues("unsupported_language")
+    remaining_ms = max(1, int((deadline - time.monotonic()) * 1000))
+    session.execute(text(f"SET LOCAL lock_timeout = {remaining_ms}"))
     if not has_genai_consent(session, owner_id, lock=True):
         return empty_dialogues("genai_consent_required")
     settings = request.app.state.settings
@@ -554,7 +559,7 @@ def due_dialogues(
                     settings.due_dialogue_budget_seconds,
                 ),
             )
-            code = failure or code
+            code = code or failure
     return DueDialogues(
         prompt_version=PROMPT_VERSION,
         code=code,

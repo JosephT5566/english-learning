@@ -1178,3 +1178,4 @@ measures the budget.
   configuration disables cache access as well as generation.
 - POST passes a 25-second deadline to the provider. Japanese due pages return HTTP 200
   with `unsupported_language` when the caller requests dialogues.
+  Credential acquisition and streaming response reads can exceed the GET and POST deadlines.

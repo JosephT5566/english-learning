@@ -307,6 +307,7 @@ the first page can generate up to `DUE_DIALOGUE_SYNC_COUNT` misses within the pr
 deadline set by `DUE_DIALOGUE_BUDGET_SECONDS`. Later pages include cache hits and defer
 misses while quota remains. Japanese returns `unsupported_language`. Dialogue errors
 are reported in the envelope and the due cards remain available.
+Credential acquisition and streaming response reads can exceed the provider deadline.
 
 The read filter and pagination examples are in
 [`doc/training/issues/issue-9/api-examples.md`](../../doc/training/issues/issue-9/api-examples.md). The
@@ -569,7 +570,7 @@ Server-only environment settings, validated at startup:
 | `GENERATION_LOCATION`              | unset   | global or regional location     | Generation-only override; falls back to VERTEX_LOCATION |
 | `GENERATION_TIMEOUT_SECONDS`       | 30      | 1-120                           | HTTP transport timeout                                  |
 | `DUE_DIALOGUE_SYNC_COUNT`          | 2       | integer 0-3                     | First-page misses eligible for synchronous generation   |
-| `DUE_DIALOGUE_BUDGET_SECONDS`      | 6       | greater than 0, at most 15      | Provider deadline from due route entry, in seconds      |
+| `DUE_DIALOGUE_BUDGET_SECONDS`      | 6       | 1-15                            | Provider deadline from due route entry, in seconds      |
 | `GENERATION_MAX_OUTPUT_TOKENS`     | 8192    | 1-32768                         | Bound generated output                                  |
 | `GENERATION_MATERIAL_MAX_CHARS`    | 20000   | 1-100000                        | Unicode characters after trimming outer whitespace      |
 | `GENERATION_INSTRUCTION_MAX_CHARS` | 2000    | 1-10000                         | Unicode characters after trimming outer whitespace      |

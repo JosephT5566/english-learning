@@ -188,7 +188,7 @@ class Settings(BaseSettings):
     ) = None
     generation_timeout_seconds: Annotated[int, Field(gt=0, le=120)] = 30
     due_dialogue_sync_count: Annotated[int, Field(ge=0, le=3)] = 2
-    due_dialogue_budget_seconds: Annotated[float, Field(gt=0, le=15)] = 6
+    due_dialogue_budget_seconds: Annotated[float, Field(ge=1, le=15)] = 6
     generation_max_output_tokens: Annotated[int, Field(gt=0, le=32768)] = 8192
     generation_material_max_chars: Annotated[int, Field(gt=0, le=100000)] = 20000
     generation_instruction_max_chars: Annotated[int, Field(gt=0, le=10000)] = 2000

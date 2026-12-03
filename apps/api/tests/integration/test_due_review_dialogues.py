@@ -1,6 +1,7 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event
+from threading import Barrier, Event
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
@@ -37,7 +38,13 @@ def configure(client, **settings):
     client.app.state.settings = client.app.state.settings.model_copy(update=settings)
 
 
-def test_plain_page_and_filters(api_client, provider, migrated_database_engine):
+def test_plain_page_and_filters(
+    api_client, provider, migrated_database_engine, monkeypatch
+):
+    def forbidden(*args, **kwargs):
+        pytest.fail("opt-out read dialogue consent")
+
+    monkeypatch.setattr(routes, "has_genai_consent", forbidden)
     plain = due(api_client).json()
     with Session(migrated_database_engine) as session:
         owner = session.scalar(
@@ -185,10 +192,58 @@ def test_partial_quota(api_client, provider, migrated_database_engine, remaining
     assert dialogue.usage(engine) == [(dialogue.NOW.date(), 30)]
 
 
+def test_expired_before_dispatch(
+    api_client, provider, migrated_database_engine, monkeypatch
+):
+    engine = migrated_database_engine
+    dialogue.seed_quota(engine, 29)
+    plain = due(api_client).json()
+    now = 0
+    monkeypatch.setattr(routes, "time", SimpleNamespace(monotonic=lambda: now))
+    reserve = routes.reserve_partial_quota
+
+    def expire_at_reservation(*args):
+        nonlocal now
+        grant = reserve(*args)
+        now = api_client.app.state.settings.due_dialogue_budget_seconds
+        return grant
+
+    monkeypatch.setattr(routes, "reserve_partial_quota", expire_at_reservation)
+    dialogue.output(provider, dialogue.sentence())
+    response = due(api_client, include_dialogues=True)
+    assert response.status_code == 200
+    page = response.json()
+    result = page.pop("dialogues")
+    assert page == plain
+    assert not provider.calls
+    assert result["code"] == "generation_failed"
+    assert [i["source"] for i in result["items"]] == ["fallback_example"]
+    assert dialogue.usage(engine) == [(dialogue.NOW.date(), 29)]
+    assert not dialogue.cache_times(engine)
+
+
+def test_partial_quota_provider_failure(api_client, provider, migrated_database_engine):
+    engine = migrated_database_engine
+    dialogue.seed_quota(engine, 29)
+    second = dialogue.add_due(engine, "hat")
+    provider.outcome = GenerationFailure("provider_timeout")
+    result = enriched(api_client)
+    assert result["code"] == "dialogue_quota_exceeded"
+    assert [(i["card_id"], i["source"]) for i in result["items"]] == [
+        (CARD, "fallback_example"),
+        (second, "fallback_term"),
+    ]
+    assert result["deferred_card_ids"] == []
+    ((batch, _),) = provider.calls
+    assert [card["card_id"] for card in batch.data["cards"]] == [CARD]
+    assert dialogue.usage(engine) == [(dialogue.NOW.date(), 30)]
+    assert not dialogue.cache_times(engine)
+
+
 @pytest.mark.parametrize(
     "failure,budget,transport",
     [
-        ("provider_timeout", 0.15, 2),
+        ("provider_timeout", 1, 2),
         ("provider_unavailable", 2, 1),
         ("malformed", 2, 2),
     ],
@@ -283,18 +338,22 @@ def test_overlapping_due_and_post(api_client, provider, migrated_database_engine
     ]
 
 
-@pytest.mark.parametrize("api_error", [False, True])
+@pytest.mark.parametrize("failure", ["cache_read", "api_error", "storage"])
 def test_dialogue_error_isolated(
-    api_client, provider, migrated_database_engine, monkeypatch, api_error
+    api_client, provider, migrated_database_engine, monkeypatch, failure
 ):
     plain = due(api_client).json()
 
+    dialogue.output(provider, dialogue.sentence())
+
     def fail(session, *args):
-        if api_error:
+        if failure == "api_error":
             raise ApiError(status_code=409, code="card_ineligible", message="fixture")
         session.execute(text("SELECT 1/0"))
 
-    monkeypatch.setattr(routes, "cached_contexts", fail)
+    monkeypatch.setattr(
+        routes, "store_generated" if failure == "storage" else "cached_contexts", fail
+    )
     response = due(api_client, include_dialogues=True)
     assert response.status_code == 200, response.text
     assert response.json() == {
@@ -306,7 +365,12 @@ def test_dialogue_error_isolated(
             "deferred_card_ids": [],
         },
     }
-    assert not provider.calls and not dialogue.usage(migrated_database_engine)
+    dispatched = failure == "storage"
+    assert len(provider.calls) == int(dispatched)
+    assert dialogue.usage(migrated_database_engine) == (
+        [(dialogue.NOW.date(), 1)] if dispatched else []
+    )
+    assert not dialogue.cache_times(migrated_database_engine)
 
 
 def test_post_deadline(api_client, provider):
@@ -315,3 +379,42 @@ def test_post_deadline(api_client, provider):
     dialogue.post(api_client, CARD).raise_for_status()
     ((_, options),) = provider.calls
     assert start + 25 <= options["deadline"] <= time.monotonic() + 25
+
+
+def test_due_usage_lock_timeout(api_client, provider, migrated_database_engine):
+    engine = migrated_database_engine
+    dialogue.seed_quota(engine, 10)
+    plain = due(api_client).json()
+    configure(api_client, due_dialogue_budget_seconds=1)
+    with ThreadPoolExecutor(1) as pool, engine.begin() as blocker:
+        blocker.execute(
+            text("SELECT * FROM dialogue_generation_usage FOR UPDATE")
+        ).one()
+        response = pool.submit(due, api_client, include_dialogues=True).result(
+            timeout=3
+        )
+    assert response.status_code == 200
+    page = response.json()
+    assert page.pop("dialogues")["code"] == "dialogue_unavailable"
+    assert page == plain
+    assert not provider.calls and not dialogue.cache_times(engine)
+    assert dialogue.usage(engine) == [(dialogue.NOW.date(), 10)]
+
+
+def test_competing_partial_reservations(api_client, migrated_database_engine):
+    engine = migrated_database_engine
+    dialogue.seed_quota(engine, 27)
+    start = Barrier(2)
+
+    def take_two():
+        with Session(engine) as session, session.begin():
+            owner = session.scalar(
+                text("SELECT owner_id FROM dialogue_generation_usage")
+            )
+            start.wait(timeout=5)
+            return routes.reserve_partial_quota(session, owner, dialogue.NOW.date(), 2)
+
+    with ThreadPoolExecutor(2) as pool:
+        futures = [pool.submit(take_two) for _ in range(2)]
+        assert sorted(f.result() for f in futures) == [(1, 0), (2, 1)]
+    assert dialogue.usage(engine) == [(dialogue.NOW.date(), 30)]

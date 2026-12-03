@@ -296,3 +296,13 @@ def test_settings_load_during_lifespan_not_app_creation(
 
     with pytest.raises(ConfigurationError, match="DATABASE_URL"), TestClient(app):
         pass
+
+
+@pytest.mark.parametrize("seconds", [0.5, 1, 15, 16])
+def test_due_dialogue_budget_bounds(monkeypatch, seconds):
+    monkeypatch.setenv("DUE_DIALOGUE_BUDGET_SECONDS", str(seconds))
+    if seconds in (1, 15):
+        assert load_settings().due_dialogue_budget_seconds == seconds
+    else:
+        with pytest.raises(ConfigurationError, match="DUE_DIALOGUE_BUDGET_SECONDS"):
+            load_settings()
