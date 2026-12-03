@@ -81,13 +81,17 @@ def grant_consent(
 def withdraw_consent(
     user: CurrentUserDependency, session: SessionDependency
 ) -> GenAIConsentResponse:
-    """Clear consent and all owned embeddings in the same request transaction."""
+    """Clear consent and all owned embeddings and review dialogues in the same request transaction."""
     session.execute(
         text("UPDATE users SET genai_consent_at = NULL WHERE id = :owner_id"),
         {"owner_id": user.id},
     )
     session.execute(
         text("DELETE FROM card_embeddings WHERE owner_id = :owner_id"),
+        {"owner_id": user.id},
+    )
+    session.execute(
+        text("DELETE FROM review_dialogue_cache WHERE owner_id = :owner_id"),
         {"owner_id": user.id},
     )
     return GenAIConsentResponse(genai_consent_at=None)

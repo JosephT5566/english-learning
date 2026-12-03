@@ -255,6 +255,23 @@ writes have no fallback or dual-write path.
    Missing or failed derived data remains recoverable through explicit backfill, including when
    the process stops after confirmation and before the task finishes.
 
+## Review dialogues
+
+`POST /v1/reviews/dialogues` accepts one to ten unique `card_ids` for an authenticated
+owner's due English cards. Missing or foreign cards return 404. Archived, non-English or
+non-due cards return 409. Consent is required (403), followed by a configured model and
+Vertex project (503). The API claims seven-day cache misses before reserving quota and
+sends the claimed cards in one generation request. Cards already in flight fall back
+without a quota charge. A refresh can use the cached content once generation commits.
+
+The response returns `prompt_version`, a nullable `code` and `items` in request order.
+Each item carries its own `generated_on` (Asia/Taipei date, null for fallback), since a
+batch can mix generation dates. The maintainer confirmed that the envelope omits
+`generated_on`. Valid items carry `kind` and `content`. Rejected items
+fall back to the saved example and translation, or to the term when no example exists.
+Quota exhaustion and whole-batch generation failures return 200 with
+`dialogue_quota_exceeded` or `generation_failed` and preserve cache hits.
+
 ## Backend Review Write Flow
 
 1. `POST /v1/reviews` requires the authenticated owner and a UUID `Idempotency-Key`; one to ten

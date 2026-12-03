@@ -1136,3 +1136,30 @@ Dialogue cache rows expire seven days after generation. A successful review inva
 owner's active rows for the reviewed cards in the review transaction. The cache and per-owner
 daily usage tables enable row-level security with the same owner policy as the other owner
 tables and inherit the existing runtime DML grants.
+
+## 2026-12-02: Reserve review dialogue quota before generation (#123)
+
+Each owner can send up to 30 uncached cards per Asia/Taipei day. Under the consent lock,
+the API cleans the owner's cache, reads hits, and claims misses. Each pending claim uses
+`dialogue-v1:pending` and an empty JSON object in the existing cache table. Its partial
+unique index already admits only one active row per owner, card and prompt version, so
+the design needs no migration. Content lookups select only `dialogue-v1`. Cards claimed
+by another request fall back without a quota charge.
+
+The API reserves quota for the claimed cards in one conditional upsert. The claims and
+reservation commit together immediately before dispatch. This releases the connection
+during generation. An advisory lock held across the model call would tie up a database
+connection for the duration of the call. Provider failures and rejected items still count.
+Missing model or project settings return 503 `generation_not_configured` before cache lookup
+or cleanup.
+
+Before storing validated items, the API rechecks consent under the shared user lock and
+repeats cleanup. It releases its claims by row ID in the content transaction or on failure.
+Owner cleanup reclaims pending rows older than ten minutes if the request crashed.
+Self-rating invalidates active claims along with content, and cleanup removes those rows.
+Withdrawal deletes the owner's claims and content in the consent transaction and retains usage.
+
+The maintainer confirmed that `generated_on` belongs on each item. A batch can contain
+content generated on different dates, so the envelope omits it. The maintainer also retained
+the 2,000-token cap (or the configured maximum when lower) until an approved real-model test
+measures the budget.
