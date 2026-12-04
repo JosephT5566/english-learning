@@ -191,7 +191,27 @@ test("rating keys and horizontal drag stay locked until reveal", async ({
   await active.press("Space");
   await expect(active).toHaveAttribute("data-reveal", /.+/);
   await expectRatings(page);
-  await dragFromRightEdge();
+  // A mouse drag over revealed text belongs to native selection, so swipe by touch.
+  const bounds = (await active.boundingBox())!;
+  const y = bounds.y + bounds.height - 25;
+  const touch = await page.context().newCDPSession(page);
+  const point = (x: number) => [{ x, y }];
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: point(bounds.x + bounds.width - 25),
+  });
+  for (let step = 1; step <= 12; step++) {
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: point(
+        bounds.x + bounds.width - 25 - ((bounds.width - 50) * step) / 12,
+      ),
+    });
+  }
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
   await expect(
     page.getByRole("button", { name: "Submit Results" }),
   ).toBeVisible();
