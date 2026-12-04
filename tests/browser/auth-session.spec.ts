@@ -596,7 +596,9 @@ test("startup explains that JavaScript is required when disabled", async ({
     const shell = page.locator("#startup-launch");
     // Playwright's text matchers skip <noscript>; innerText is what the user sees.
     await expect
-      .poll(() => shell.evaluate((element) => element.innerText))
+      .poll(() =>
+        shell.evaluate((element) => (element as HTMLElement).innerText),
+      )
       .toContain("JavaScript is required to use English Learning.");
     await expect(shell.locator(".startup-indicator")).toBeHidden();
     await expect(page.locator("#startup-app")).toBeHidden();
