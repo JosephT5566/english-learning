@@ -1044,9 +1044,15 @@ removes only owned caches and unregisters on activation, without intercepting fe
 `src/lib/auth.ts` distinguishes refresh fetch rejection from HTTP/validation failure. Rejection
 keeps `el_auth_refresh_v1` and cached profile, clears memory access, leaves `authSession` initializing
 and sets the boolean `authOffline` store. Online/focus and the existing 1000 ms watcher retry
-through single-flight refresh. The first layout load caps its combined OIDC callback and session
-restore wait at 10 seconds. If it reaches the cap while initializing with a stored refresh,
-it sets `authOffline` and keeps the token. The in-flight refresh can still complete. Success and normal auth-clear transitions
+through single-flight refresh. The 10-second auth deadline starts in the root layout load after
+the entry bundle loads. If startup finishes or hits the deadline while initializing with a stored
+refresh, it sets `authOffline` and retains the token. In-flight refresh can still complete after
+the deadline. A pending Google exchange is fenced at the deadline before any unsent session POST,
+and a late response cannot establish a session or replay reviews. The callback handler strips the
+fragment when it runs after the entry bundle loads. The inline launch shell has a separate 15-second
+bootstrap watchdog that stops the spinner and shows a static retry if hydration has yet to remove
+the shell. An outage after navigation to `accounts.google.com` shows the browser or provider page.
+Users return with Back or by reopening the app. Success and normal auth-clear transitions
 reset the flag. Layout load skips initialization when already offline; layout/review effects send
 protected routes and `/review` to home once per offline episode. Guest entry defaults
 `keepRefreshToken` to `authOffline`, clears the flag and preserves pending owner work; guest

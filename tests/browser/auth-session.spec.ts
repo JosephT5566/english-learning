@@ -558,3 +558,49 @@ test("a signed-out startup reveals the Google button and guest CTA", async ({
     page.locator("main").getByRole("button", { name: "Continue as guest" }),
   ).toBeVisible();
 });
+
+test("failed entry import leaves a keyboard-accessible startup retry", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.route("https://fonts.googleapis.com/**", (route) => route.abort());
+  await page.route("**/_app/immutable/entry/*.js", (route) => route.abort());
+  await page.goto("./");
+  const shell = page.locator("#startup-launch");
+  await expect(shell.getByText("Preparing…")).toBeVisible();
+  await expect(page.locator("#startup-app")).toBeHidden();
+  await page.clock.fastForward(15_000);
+  await expect(shell.getByText("Couldn't start the app.")).toBeVisible();
+  await expect(shell.locator(".startup-indicator")).toBeHidden();
+  await expect(page.locator("#startup-app")).toBeHidden();
+  await page.keyboard.press("Tab");
+  await expect(shell.getByRole("button", { name: "Try again" })).toBeFocused();
+  await Promise.all([page.waitForEvent("load"), page.keyboard.press("Enter")]);
+  await expect(shell.getByText("Preparing…")).toBeVisible();
+});
+
+test("startup explains that JavaScript is required when disabled", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({
+    javaScriptEnabled: false,
+    baseURL,
+  });
+  try {
+    const page = await context.newPage();
+    await page.route("https://fonts.googleapis.com/**", (route) =>
+      route.abort(),
+    );
+    await page.goto("./");
+    const shell = page.locator("#startup-launch");
+    // Playwright's text matchers skip <noscript>; innerText is what the user sees.
+    await expect
+      .poll(() => shell.evaluate((element) => element.innerText))
+      .toContain("JavaScript is required to use English Learning.");
+    await expect(shell.locator(".startup-indicator")).toBeHidden();
+    await expect(page.locator("#startup-app")).toBeHidden();
+  } finally {
+    await context.close();
+  }
+});

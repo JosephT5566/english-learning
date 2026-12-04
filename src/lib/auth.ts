@@ -232,6 +232,16 @@ function isTokenResponse(value: unknown): value is TokenResponse {
     )
   );
 }
+function hasSignInFailureNotice() {
+  const kind = get(authNotice)?.kind;
+  return kind === "cancelled" || kind === "error";
+}
+
+function announcePendingExpiry() {
+  if (!hasSignInFailureNotice() && consumePendingExpiredNotice())
+    authNotice.set({ kind: "pending-expired" });
+}
+
 function acceptTokens(value: unknown): {
   profile: SessionProfile;
   cleared: number;
@@ -263,6 +273,8 @@ function acceptTokens(value: unknown): {
   setPendingGuestMode(false);
   const reconciliation = reconcilePendingOwner(profile.id, profile.email);
   setSignIn(profile);
+  if (hasSignInFailureNotice())
+    return { profile, cleared: reconciliation.cleared };
   if (reconciliation.cleared)
     authNotice.set({
       kind: "account-changed",
@@ -277,8 +289,7 @@ function acceptTokens(value: unknown): {
     )
   )
     authNotice.set(null);
-  if (consumePendingExpiredNotice())
-    authNotice.set({ kind: "pending-expired" });
+  announcePendingExpiry();
   return { profile, cleared: reconciliation.cleared };
 }
 export function refreshSession(): Promise<string | null> {
@@ -469,6 +480,7 @@ export async function exchangeCredential(credential: string): Promise<void> {
     if (!credential)
       throw new Error("Sign-in did not finish. Please try again.");
     await logoutTokens(refresh, access);
+    if (attempt !== generation) return;
     const value = await authRequest("session", { credential });
     if (attempt !== generation) return;
     acceptTokens(value);
@@ -500,12 +512,23 @@ export function beginGoogleSignIn(base: string): void {
     sessionStorage.setItem(OIDC_ATTEMPT_KEY, JSON.stringify(attempt));
     window.location.assign(url.href);
   } catch {
+    try {
+      sessionStorage.removeItem(OIDC_ATTEMPT_KEY);
+    } catch {
+      /* Storage may be disabled. */
+    }
     signInOpen.set(false);
     authNotice.set({ kind: "error" });
   }
 }
 
-export async function handleGoogleCallback(): Promise<void> {
+export function expirePendingGoogleCallback() {
+  if (get(authNotice)?.kind !== "signing-in") return;
+  generation++;
+  authNotice.set({ kind: "error" });
+}
+
+export async function handleGoogleCallback() {
   const { hash, pathname, search } = window.location;
   const params = parseOidcFragment(hash);
   if (!params) return;
@@ -535,7 +558,11 @@ export async function handleGoogleCallback(): Promise<void> {
     authNotice.set({ kind: "error", ...(email ? { email } : {}) });
     return;
   }
-  await exchangeCredential(result.credential);
+  const exchange = exchangeCredential(result.credential);
+  const attempt = generation;
+  await exchange;
+  // A superseded callback cannot continue into session restoration.
+  return attempt === generation;
 }
 
 export async function signOut(): Promise<void> {
@@ -648,8 +675,7 @@ export async function initializeSession(): Promise<void> {
     authSession.set({ kind: "guest" });
     try {
       inspectPendingReviews();
-      if (consumePendingExpiredNotice())
-        authNotice.set({ kind: "pending-expired" });
+      announcePendingExpiry();
     } catch {
       /* Count metadata is optional. */
     }
@@ -659,8 +685,7 @@ export async function initializeSession(): Promise<void> {
   setPendingGuestMode(false);
   try {
     inspectPendingReviews();
-    if (consumePendingExpiredNotice())
-      authNotice.set({ kind: "pending-expired" });
+    announcePendingExpiry();
   } catch {
     /* Private recovery reports storage errors at submission. */
   }

@@ -81,6 +81,14 @@
         color: #60788c;
       }
 
+      #startup-launch button {
+        cursor: pointer;
+        margin-top: 0.75rem;
+        padding: 0.35rem 0.75rem;
+        border: 1px solid currentColor;
+        border-radius: 0.35rem;
+      }
+
       @keyframes startup-spin {
         to {
           transform: rotate(360deg);
@@ -96,12 +104,9 @@
     </style>
     <noscript>
       <style>
-        #startup-launch {
+        #startup-launch .startup-indicator,
+        #startup-launch [aria-live] {
           display: none;
-        }
-
-        #startup-launch ~ #startup-app {
-          display: contents;
         }
       </style>
     </noscript>
@@ -111,8 +116,6 @@
     <link
       href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..900;1,6..96,400..900&family=Contrail+One&display=swap"
       rel="stylesheet"
-      media="print"
-      onload="this.media = 'all'"
     />
   </head>
   <body data-sveltekit-preload-data="hover">
@@ -129,18 +132,23 @@
       </span>
       <h1>English Learning</h1>
       <p aria-live="polite">Preparing…</p>
+      <noscript
+        ><p>JavaScript is required to use English Learning.</p></noscript
+      >
     </div>
     <script>
-      // SvelteKit boots through dynamic imports. Reveal the fallback on a chunk load failure.
-      window.addEventListener("unhandledrejection", (event) => {
-        if (
-          event.reason instanceof TypeError &&
-          /fetch.*module|import.*module|module.*load/i.test(
-            event.reason.message,
-          )
-        )
-          document.getElementById("startup-launch")?.remove();
-      });
+      setTimeout(() => {
+        const launch = document.getElementById("startup-launch");
+        if (!launch) return;
+        launch.querySelector(".startup-indicator").remove();
+        launch.querySelector("[aria-live]").textContent =
+          "Couldn't start the app.";
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.textContent = "Try again";
+        retry.addEventListener("click", () => location.reload());
+        launch.append(retry);
+      }, 15_000);
     </script>
     <div id="startup-app">%sveltekit.body%</div>
   </body>

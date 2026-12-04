@@ -2,6 +2,7 @@ import type { LayoutLoad } from "./$types";
 import { browser } from "$app/environment";
 import { redirect } from "@sveltejs/kit";
 import {
+  expirePendingGoogleCallback,
   getIsSignedIn,
   handleGoogleCallback,
   hasRefreshToken,
@@ -20,8 +21,11 @@ const STARTUP_TIMEOUT_MS = 10_000;
 let startup: Promise<void> | undefined;
 
 async function restoreSession(pathname: string) {
-  if (pathname === base || pathname === `${base}/`)
-    await handleGoogleCallback();
+  if (
+    (pathname === base || pathname === `${base}/`) &&
+    (await handleGoogleCallback()) === false
+  )
+    return;
   // Navigation while offline must not start another refresh retry.
   if (!get(authOffline)) await initializeSession();
 }
@@ -29,7 +33,7 @@ async function restoreSession(pathname: string) {
 async function restoreStartup(pathname: string, launch: HTMLElement) {
   const status = launch.querySelector("[aria-live]");
   const unsubscribe = authNotice.subscribe((notice) => {
-    if (status)
+    if (status && launch.querySelector(".startup-indicator"))
       status.textContent =
         notice?.kind === "signing-in" ? "Signing you in…" : "Preparing…";
   });
@@ -37,16 +41,15 @@ async function restoreStartup(pathname: string, launch: HTMLElement) {
   try {
     const cap = new Promise<void>((resolve) => {
       timer = setTimeout(() => {
-        if (get(authSession).kind === "initializing") {
-          if (hasRefreshToken()) authOffline.set(true);
-          else setSignOut();
-        }
-        if (get(authNotice)?.kind === "signing-in")
-          authNotice.set({ kind: "error" });
+        expirePendingGoogleCallback();
         resolve();
       }, STARTUP_TIMEOUT_MS);
     });
     await Promise.race([restoreSession(pathname), cap]);
+    if (get(authSession).kind === "initializing") {
+      if (hasRefreshToken()) authOffline.set(true);
+      else setSignOut();
+    }
   } finally {
     clearTimeout(timer);
     unsubscribe();
@@ -63,7 +66,12 @@ export const load: LayoutLoad = async ({ url }) => {
       `${base}/review`,
       `${base}/review/guest`,
     ].includes(url.pathname);
-    if (!publicRoute && !getIsSignedIn() && get(authSession).kind !== "expired")
+    if (
+      !publicRoute &&
+      !get(authOffline) &&
+      !getIsSignedIn() &&
+      get(authSession).kind !== "expired"
+    )
       redirect(307, `${base}/`);
   }
   return {};

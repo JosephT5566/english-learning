@@ -43,6 +43,18 @@ export function parseOidcFragment(hash: string): URLSearchParams | null {
     : null;
 }
 
+function decodeJwtObject(segment: string) {
+  const bytes = Uint8Array.from(
+    atob(segment.replace(/-/g, "+").replace(/_/g, "/")),
+    (char) => char.charCodeAt(0),
+  );
+  const value: unknown = JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+  );
+  if (typeof value === "object" && value !== null && !Array.isArray(value))
+    return value;
+}
+
 // These claims are unverified. The API validates the credential's signature and identity.
 export function credentialClaim(
   credential: string,
@@ -52,15 +64,9 @@ export function credentialClaim(
     const parts = credential.split(".");
     if (parts.length !== 3 || !parts.every((part) => /^[\w-]+$/.test(part)))
       return;
-    const bytes = Uint8Array.from(
-      atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")),
-      (char) => char.charCodeAt(0),
-    );
-    const value: unknown = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-    );
-    if (typeof value !== "object" || value === null || Array.isArray(value))
-      return;
+    if (!decodeJwtObject(parts[0])) return;
+    const value = decodeJwtObject(parts[1]);
+    if (!value) return;
     const entry: unknown = Object.getOwnPropertyDescriptor(value, claim)?.value;
     if (typeof entry === "string") return entry;
   } catch {

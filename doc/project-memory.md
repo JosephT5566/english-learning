@@ -39,10 +39,15 @@ specs and real-origin install/OIDC/offline checks remain unrun. See
 ## Branded startup and Google redirect (#138, 2026-12-04)
 
 The prerendered shell displays the app icon and startup status during session restoration
-or a Google OIDC callback. The first layout load waits up to 10 seconds. A pending refresh
-with a stored token opens the offline card and can recover through the existing refresh
-flow. Signed-out users can continue as guests or use the shared Google redirect button.
-The callback checks state and nonce before exchanging the ID token. Installed iPhone PWA
+or a Google OIDC callback. The 10-second deadline starts in the root layout load after
+the entry bundle loads. A separate 15-second bootstrap watchdog shows a static retry
+if the shell is still present. A refresh can finish after the deadline and recover from
+the offline card. A callback fenced at the deadline cannot start a session exchange,
+accept a late response, or replay reviews. The handler strips the fragment when it
+runs after the entry bundle loads and checks state and nonce before exchange.
+Signed-out users can continue as guests or use the shared Google redirect button.
+An outage after navigation to `accounts.google.com` shows the browser or provider
+page, and the user returns via Back or by reopening the app. Installed iPhone PWA
 return and the transition from the iOS splash still require device verification.
 
 ## App-issued header sessions and explicit guest recovery (#45, 2026-11-17)

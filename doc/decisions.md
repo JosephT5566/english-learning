@@ -1266,6 +1266,14 @@ validation retain screen-reader descriptions, and review guidance remains screen
 | Paint the launch shell in `#cad8e4` with the existing square Apple touch icon. Cap the initial restore and callback wait at 10 seconds.                                                     | The prerendered signed-out invitation could flash before restore. The launch color matches the manifest and theme color. A refresh still pending at the deadline can recover from the offline card with its token intact. | JosephT5566 |
 | Handle the callback at the app root, including the Pages base path. Consume the stored attempt, clear the fragment and check state and the token's nonce claim before app-session exchange. | The browser can bind the token to the redirect attempt. The backend has no corresponding redirect state and continues verifying the ID token and allowlist through the existing exchange.                                 | JosephT5566 |
 
+The 10-second deadline begins in the root layout load after the entry bundle loads.
+At the deadline an in-flight refresh can still complete, and a pending callback is
+fenced from sending an unsent session POST, accepting a late response, or replaying
+reviews. The handler strips the callback fragment when it runs after the entry bundle
+loads. A separate 15-second bootstrap watchdog shows a static retry if the shell
+remains. After navigation to `accounts.google.com`, an outage shows the browser or
+provider page. Users return via Back or by reopening the app.
+
 The root callback keeps the worker's network-first navigation. Google authorization requests
 bypass the worker. Guest export continues using its separate machine audience. Before merge,
 verify that Google returns to the same installed standalone PWA on a real iPhone and record
