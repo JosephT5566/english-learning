@@ -83,6 +83,14 @@ describe("Search page", () => {
       screen.queryByText(/Meaning search currently uses English cards only/),
     ).not.toBeInTheDocument();
 
+    expect(
+      screen.queryByText(/Look up English and Japanese cards directly/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "Matches card words, meanings, readings, and deck content.",
+      ),
+    ).not.toBeInTheDocument();
     await fireEvent.input(
       screen.getByLabelText("Word, phrase, or translation"),
       {
@@ -131,6 +139,11 @@ describe("Search page", () => {
       }),
     );
     expect(api.keywordSearch).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText(
+        "Describe what you remember; exact wording is not required.",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("offers an exact-word fallback when meaning search has no matches", async () => {

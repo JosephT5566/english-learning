@@ -381,7 +381,6 @@
   <div class="heading-row">
     <div>
       <h1>Learning assistant</h1>
-      <p class="intro">Ask about your cards or what’s due for review.</p>
     </div>
     <GenAIConsentPanel
       disabled={!$canWrite}
@@ -534,10 +533,10 @@
           </button>
         </div>
         {#if formError}<p class="error" role="alert">{formError}</p>{/if}
-        <p class="hint" id="assistant-keyboard">
+        <p class="sr-only" id="assistant-keyboard">
           Enter to send · Shift+Enter for newline · IME Enter confirms text
         </p>
-        <p class="hint" id="assistant-input-reason">
+        <p class="sr-only" id="assistant-input-reason">
           {sending
             ? "Replying…"
             : consentBusy || consent !== "granted"
@@ -552,7 +551,6 @@
         </p>
       </form>
     {/if}
-    <p class="hint">Refreshing the page clears this conversation.</p>
     {#if restored.length}<p class="hint">
         Your unfinished commit is restored. Retry when you are ready.
       </p>{/if}
@@ -621,10 +619,6 @@
     font-size: clamp(2.25rem, 8vw, 4rem);
     font-weight: 600;
     line-height: 1;
-  }
-  .intro {
-    margin: 0.8rem 0 0;
-    color: #526b7f;
   }
   .conversation {
     display: grid;
@@ -860,10 +854,6 @@
     }
     h1 {
       font-size: 1.75rem;
-    }
-    .intro {
-      margin-top: 0.25rem;
-      font-size: 0.875rem;
     }
     .hint {
       margin-top: 0.25rem;

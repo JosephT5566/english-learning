@@ -456,7 +456,7 @@ test("composer reserves space, grows, and ignores IME confirmation and Shift+Ent
   await expect(page.getByRole("button", { name: /Stop/ })).toHaveCount(0);
   await expect(
     page.getByText("Refreshing the page clears this conversation."),
-  ).toBeVisible();
+  ).toHaveCount(0);
 });
 
 test("assistant compact consent explicitly grants, retries failures and preserves turns on failed withdrawal", async ({

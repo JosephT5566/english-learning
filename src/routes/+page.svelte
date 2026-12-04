@@ -91,7 +91,6 @@
       {#if guestError}<p class="sign-in-error" role="alert">
           {guestError}
         </p>{/if}
-      <p class="offline-reconnect">We'll reconnect automatically.</p>
     {:else}
       <div
         class="review-status"
@@ -106,11 +105,7 @@
             ? "You've practiced today"
             : "Make a little progress today"}
         </h2>
-        <p>
-          {practicedToday
-            ? "Your answers were saved. More cards may still be due; review again whenever you're ready."
-            : "Open your due cards, reveal each answer, and mark how well you remembered it."}
-        </p>
+        {#if practicedToday}<p>Your answers were saved.</p>{/if}
       </div>
 
       {#if $isSignedIn}
@@ -135,7 +130,6 @@
           minutes or until you close this tab.
         </p>
         <div class="sign-in-block">
-          <p>Sign in to load your private decks and review history.</p>
           <GoogleSignIn />
         </div>
       {/if}
@@ -205,11 +199,6 @@
     color: #4075a6;
   }
 
-  .offline-reconnect {
-    color: #60788c;
-    font-size: 0.88rem;
-  }
-
   .review-status {
     position: absolute;
     top: 1.5rem;
@@ -248,8 +237,7 @@
     line-height: 1.15;
   }
 
-  .invitation-copy p,
-  .sign-in-block > p {
+  .invitation-copy p {
     max-width: 42ch;
     margin: 0.75rem 0 0;
     color: #526b7f;
@@ -309,10 +297,6 @@
     margin-top: 1.5rem;
     padding-top: 1.25rem;
     border-top: 1px solid rgba(64, 117, 166, 0.18);
-  }
-
-  .sign-in-block > p {
-    margin-top: 0;
   }
 
   .sign-in-error {

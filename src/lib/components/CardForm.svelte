@@ -200,7 +200,6 @@
 >
 	<fieldset disabled={!writable || busy || locked}>
 		<div class="form-intro">
-			<p>Start with the two things you need to study. Add detail only when it helps.</p>
 			<span><b aria-hidden="true">*</b> Required</span>
 		</div>
 
@@ -225,7 +224,6 @@
 			<details bind:open={wordDetailsOpen}>
 				<summary>
 					<span>Word details</span>
-					<small>Pronunciation, type, definition, and date</small>
 				</summary>
 				<div class="section-fields two-column">
 					{#if language === 'ja'}
@@ -270,7 +268,6 @@
 			<details bind:open={exampleOpen}>
 				<summary>
 					<span>Example</span>
-					<small>Sentence, translation, and source</small>
 				</summary>
 				<div class="section-fields">
 					<label
@@ -288,7 +285,6 @@
 			<details bind:open={relatedWordsOpen}>
 				<summary>
 					<span>Related words</span>
-					<small>Synonyms and antonyms</small>
 				</summary>
 				<div class="section-fields two-column">
 					<div class="token-field">
@@ -326,7 +322,6 @@
 								disabled={!synonymInput.trim()}>Add</button
 							>
 						</div>
-						<small>Press Enter or choose Add. Commas separate words.</small>
 					</div>
 					<div class="token-field">
 						<label for={`${inputIdPrefix}-antonym-input`}>Antonyms</label>
@@ -363,7 +358,6 @@
 								disabled={!antonymInput.trim()}>Add</button
 							>
 						</div>
-						<small>Press Enter or choose Add. Commas separate words.</small>
 					</div>
 				</div>
 			</details>
@@ -371,7 +365,6 @@
 			<details bind:open={notesOpen}>
 				<summary>
 					<span>Notes</span>
-					<small>Personal context and supplementary detail</small>
 				</summary>
 				<div class="section-fields">
 					<label><span>Note</span><textarea bind:value={note} maxlength="4000"></textarea></label>
@@ -402,27 +395,11 @@
 	}
 
 	.form-intro {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 1rem;
 		padding-bottom: 1rem;
 		border-bottom: 1px solid rgba(64, 117, 166, 0.2);
 	}
 
-	.form-intro p,
 	.form-intro span {
-		margin: 0;
-	}
-
-	.form-intro p {
-		max-width: 42ch;
-		color: #405c73;
-		line-height: 1.5;
-	}
-
-	.form-intro span,
-	.token-field > small {
 		color: #60788c;
 		font-size: 0.76rem;
 	}
@@ -468,20 +445,9 @@
 		color: #4075a6;
 	}
 
-	summary span,
-	summary small {
-		display: block;
-	}
-
 	summary span {
+		display: block;
 		font-weight: 750;
-	}
-
-	summary small {
-		margin-top: 0.2rem;
-		color: #60788c;
-		font-size: 0.78rem;
-		font-weight: 400;
 	}
 
 	summary:focus-visible {
@@ -571,12 +537,6 @@
 	}
 
 	@media (max-width: 40rem) {
-		.form-intro {
-			align-items: flex-start;
-			flex-direction: column;
-			gap: 0.5rem;
-		}
-
 		.two-column {
 			grid-template-columns: 1fr;
 		}

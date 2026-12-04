@@ -99,7 +99,7 @@ for (const width of [1280, 390]) {
       page.getByRole("heading", { name: "You've practiced today" }),
     ).toBeVisible();
     await expect(page).toHaveTitle("Practiced today — English Learning");
-    await expect(page.getByText(/More cards may still be due/)).toBeVisible();
+    await expect(page.getByText(/More cards may still be due/)).toHaveCount(0);
     await page.screenshot({
       path: testInfo.outputPath(`activity-home-${width}.png`),
       fullPage: true,

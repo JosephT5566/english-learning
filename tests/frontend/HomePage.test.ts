@@ -48,10 +48,17 @@ describe("home practice activity", () => {
     expect(
       await screen.findByRole("heading", { name: "You've practiced today" }),
     ).toBeVisible();
+    expect(screen.getByText("Your answers were saved.")).toBeVisible();
+    expect(
+      screen.queryByText(/More cards may still be due/),
+    ).not.toBeInTheDocument();
     setSignIn({ id: 2, email: "b@example.test" });
     expect(
       await screen.findByRole("link", { name: /Start today.s review/ }),
     ).toBeVisible();
+    expect(
+      screen.queryByText(/Open your due cards, reveal each answer/),
+    ).not.toBeInTheDocument();
     setSignIn({ id: 1, email: "a@example.test" });
     expect(
       await screen.findByRole("heading", { name: "You've practiced today" }),
@@ -65,6 +72,11 @@ describe("home practice activity", () => {
     expect(
       await screen.findByRole("button", { name: /Continue as guest/ }),
     ).toBeVisible();
+    expect(
+      screen.queryByText(
+        "Sign in to load your private decks and review history.",
+      ),
+    ).not.toBeInTheDocument();
     expect(read).not.toHaveBeenCalled();
   });
 

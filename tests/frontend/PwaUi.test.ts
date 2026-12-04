@@ -142,7 +142,9 @@ it.each([0, 1, 3])(
         "Your session is kept on this device. Reconnect to open your decks and send answers.",
       ),
     ).toBeVisible();
-    expect(screen.getByText("We'll reconnect automatically.")).toBeVisible();
+    expect(
+      screen.queryByText("We'll reconnect automatically."),
+    ).not.toBeInTheDocument();
     if (count)
       expect(
         screen.getByText(
