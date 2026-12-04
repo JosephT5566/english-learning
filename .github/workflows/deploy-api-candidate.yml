@@ -48,6 +48,7 @@ jobs:
       VERTEX_LOCATION: ${{ vars.VERTEX_LOCATION }}
       GENERATION_MODEL: ${{ vars.GENERATION_MODEL }}
       GENERATION_LOCATION: ${{ vars.GENERATION_LOCATION }}
+      DUE_DIALOGUE_SYNC_COUNT: ${{ vars.DUE_DIALOGUE_SYNC_COUNT }}
       GUEST_EXPORT_DECK_ID: ${{ vars.GUEST_EXPORT_DECK_ID }}
       GUEST_EXPORT_AUDIENCE: ${{ vars.GUEST_EXPORT_AUDIENCE }}
       GUEST_EXPORT_SUBJECT: ${{ vars.GUEST_EXPORT_SUBJECT }}
@@ -197,6 +198,9 @@ jobs:
           fi
           if [[ -n "${GENERATION_LOCATION}" ]]; then
             environment_variables+="|GENERATION_LOCATION=${GENERATION_LOCATION}"
+          fi
+          if [[ -n "${DUE_DIALOGUE_SYNC_COUNT}" ]]; then
+            environment_variables+="|DUE_DIALOGUE_SYNC_COUNT=${DUE_DIALOGUE_SYNC_COUNT}"
           fi
 
           gcloud run deploy "${API_SERVICE}" \

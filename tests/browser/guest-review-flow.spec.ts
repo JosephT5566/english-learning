@@ -1,4 +1,9 @@
-import { seedSignedIn, signInAs, fixtureUserId } from "./auth-fixture";
+import {
+  installMockGis,
+  seedSignedIn,
+  signInAs,
+  fixtureUserId,
+} from "./auth-fixture";
 import { expect, test, type Page } from "@playwright/test";
 
 let root = "";
@@ -93,6 +98,7 @@ for (const width of [1280, 390]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: 850 });
+    await installMockGis(page);
     await seed(page);
     await page.context().addCookies([
       {
@@ -133,6 +139,9 @@ for (const width of [1280, 390]) {
     ).toBeVisible();
     expect(requests).toHaveLength(0);
     expect(downloads).toHaveLength(1);
+    expect(new URL(downloads[0]).searchParams.has("include_dialogues")).toBe(
+      false,
+    );
     expect(new URL(downloads[0]).pathname).toBe(`${root}/guest/cards.json`);
     expect(
       await page.evaluate(

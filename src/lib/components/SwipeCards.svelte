@@ -10,8 +10,10 @@
 	import _clamp from 'lodash/clamp';
 	import Icon from '@iconify/svelte';
 	import classNames from 'classnames';
-	import { SvelteSet } from 'svelte/reactivity';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import Modal from '$lib/components/Modal.svelte';
+
+	type ContextState = 'ready' | 'loading' | 'fallback';
 
 	// 透過 runes 取得 props
 	let {
@@ -31,8 +33,21 @@
 		answerDisabled?: boolean;
 		contextual?: boolean;
 		contexts?: Readonly<Record<string, ReviewContext | undefined>>;
-		contextState?: 'loading' | 'ready' | 'fallback';
+		contextState?: ContextState | Readonly<Record<string, ContextState>>;
 	} = $props();
+
+	const revealed = new SvelteMap<string, { context: ReviewContext | undefined; state: ContextState }>();
+	export function hasFlipped(cardId: string) {
+		return revealed.has(cardId);
+	}
+	function cardContext(id: string) {
+		const state = typeof contextState === 'string' ? contextState : contextState[id] ?? 'fallback';
+		const frozen = revealed.get(id);
+		if (frozen?.state === 'loading' && state !== 'loading') {
+			return { context: frozen.context, state: 'fallback' as const };
+		}
+		return frozen ?? { context: contexts[id], state };
+	}
 
 	let root: HTMLDivElement | undefined = $state(); // .swipe
 	let cardsWrap: HTMLDivElement | undefined = $state(); // .swipe--cards
@@ -170,6 +185,9 @@
 		const s = scratch.get(el);
 		if (!s || el !== topCardEl() || isClickAndSwiping) return;
 
+		if (contextual && currentWord && !hasFlipped(currentWord.id)) {
+			revealed.set(currentWord.id, cardContext(currentWord.id));
+		}
 		s.isBack = !s.isBack;
 		el.classList.toggle('is-back', s.isBack);
 		isTopCardBack = s.isBack;
@@ -629,7 +647,7 @@
 
 		<div class="swipe--cards" bind:this={cardsWrap}>
 			{#each wordList as c, i (`${c.id ?? 'no-id'}-${i}`)}
-				{@const context = contextual ? contexts[c.id] : undefined}
+				{@const { context, state } = cardContext(c.id)}
 				{@const faces = contextual ? contextFaces(c, context) : null}
 				{@const direction = contextual ? 'EN_ZH' : studyDirection}
 				{@const f = faceFront(c, direction)}
@@ -662,16 +680,16 @@
 								<h2 class="headline">{f.title}</h2>
 								{#if f.phonics}<div class="hint">{f.phonics}</div>{/if}
 							{/if}
-							{#if contextual && contextState === 'loading' && (!faces || faces.savedExample)}
+							{#if contextual && state === 'loading' && (!faces || faces.savedExample)}
 								<div class="text-center text-xs text-slate-600" role="status">
 									<span aria-hidden="true" class="mr-1 inline-block size-3 rounded-full border-2 border-slate-300 border-t-slate-600 motion-safe:animate-spin"></span>Preparing a new scene…
 									<p>You can flip the card while this loads.</p>
 								</div>
-							{:else if contextState === 'ready' && faces && !faces.savedExample && (context?.source === 'generated' || context?.source === 'cached')}
+							{:else if state === 'ready' && faces && !faces.savedExample && (context?.source === 'generated' || context?.source === 'cached')}
 								<p class="text-center text-xs text-slate-600">
 									AI-generated{context.generated_on ? ' · ' + new Date(context.generated_on + 'T00:00:00').toLocaleDateString('zh-TW') : ''}
 								</p>
-							{:else if faces?.savedExample && contextState === 'fallback'}
+							{:else if faces?.savedExample && state === 'fallback'}
 								<p class="text-center text-xs text-slate-600">Using the example already on this card.</p>
 							{/if}
 							{#if !contextual && f.lessonDate}

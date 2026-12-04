@@ -587,3 +587,27 @@ describe("contextual faces", () => {
     expect(front.querySelector("strong")).toBeNull();
   });
 });
+
+it.each(["fallback", "ready"] as const)(
+  "keeps the flipped example when loading settles to %s",
+  async (state) => {
+    const other = { ...toOwnedStudyCard(card), id: "other" };
+    const { container, rerender } = render(SwipeCards, {
+      contextual: true,
+      wordList: [toOwnedStudyCard(card), other],
+      contexts: { other: { ...dialogue, card_id: "other" } },
+      contextState: { [card.id]: "loading", other: "ready" },
+    });
+    const fronts = container.querySelectorAll(".card-front");
+    expect(fronts[0]).toHaveTextContent("Preparing a new scene");
+    expect(fronts[0]).not.toHaveTextContent("AI-generated");
+    expect(fronts[1]).toHaveTextContent("AI-generated");
+    await fireEvent.click(container.querySelector(".swipe--card")!);
+    await rerender({ contexts: { [card.id]: dialogue }, contextState: state });
+    expect(fronts[0]).toHaveTextContent(card.example_sentence!);
+    expect(fronts[0]).toHaveTextContent(
+      "Using the example already on this card.",
+    );
+    expect(fronts[0]).not.toHaveTextContent("AI-generated");
+  },
+);

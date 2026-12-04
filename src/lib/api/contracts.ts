@@ -1,6 +1,9 @@
 import type { components, operations } from "./generated";
 
 export type TargetLanguage = components["schemas"]["Deck"]["target_language"];
+export type DueReviewPage = components["schemas"]["DueReviewPage"];
+export type DialogueResponse = components["schemas"]["DialogueResponse"];
+type DueDialogues = components["schemas"]["DueDialogues"];
 export type ReviewContext = components["schemas"]["ReviewContext"];
 export type ReviewDecision =
   components["schemas"]["ReviewSubmissionItem"]["decision"];
@@ -196,6 +199,109 @@ export function isDeckPage(value: unknown): value is Page<Deck> {
 
 export function isCardSummaryPage(value: unknown): value is Page<CardSummary> {
   return isPageOf(value, isCardSummary);
+}
+
+function isReviewContext(value: unknown, cardIds: readonly string[]): boolean {
+  if (
+    !isRecord(value) ||
+    typeof value.card_id !== "string" ||
+    !cardIds.includes(value.card_id)
+  )
+    return false;
+  const { source, kind, content, fallback, generated_on } = value;
+  if (
+    !(
+      generated_on === null ||
+      (typeof generated_on === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(generated_on) &&
+        Number.isFinite(Date.parse(generated_on)))
+    )
+  )
+    return false;
+  if (
+    fallback !== null &&
+    !(
+      isRecord(fallback) &&
+      isNullableString(fallback.example_sentence) &&
+      isNullableString(fallback.example_translation)
+    )
+  )
+    return false;
+  if (source === "fallback_term" || source === "fallback_example")
+    return kind === null && content === null;
+  if (
+    (source !== "generated" && source !== "cached") ||
+    !isRecord(content) ||
+    typeof content.translation !== "string" ||
+    !Array.isArray(content.target_spans)
+  )
+    return false;
+  if (kind === "dialogue") {
+    if (
+      !Array.isArray(content.turns) ||
+      !content.turns.every(
+        (turn) =>
+          isRecord(turn) &&
+          typeof turn.speaker === "string" &&
+          typeof turn.text === "string",
+      )
+    )
+      return false;
+  } else if (kind !== "sentences" || !isStringArray(content.sentences))
+    return false;
+  const index = kind === "dialogue" ? "turn_index" : "sentence_index";
+  return content.target_spans.every(
+    (span) =>
+      isRecord(span) &&
+      Number.isInteger(span[index]) &&
+      Number.isInteger(span.start) &&
+      Number.isInteger(span.end),
+  );
+}
+
+function hasDialogueItems(
+  value: unknown,
+  cardIds: readonly string[],
+): value is Record<string, unknown> {
+  return (
+    isRecord(value) &&
+    typeof value.prompt_version === "string" &&
+    Array.isArray(value.items) &&
+    value.items.every((item) => isReviewContext(item, cardIds))
+  );
+}
+
+function isBatchCode(code: unknown) {
+  return (
+    code === null ||
+    code === "dialogue_quota_exceeded" ||
+    code === "generation_failed"
+  );
+}
+
+export function isDialogueResponse(
+  value: unknown,
+  cardIds: readonly string[],
+): value is DialogueResponse {
+  return hasDialogueItems(value, cardIds) && isBatchCode(value.code);
+}
+
+export function isDueDialogues(
+  value: unknown,
+  cardIds: readonly string[],
+): value is DueDialogues {
+  return (
+    hasDialogueItems(value, cardIds) &&
+    (isBatchCode(value.code) ||
+      value.code === "genai_consent_required" ||
+      value.code === "generation_not_configured" ||
+      value.code === "unsupported_language" ||
+      value.code === "dialogue_unavailable") &&
+    isStringArray(value.deferred_card_ids) &&
+    value.deferred_card_ids.length <= 10 &&
+    new Set(value.deferred_card_ids).size === value.deferred_card_ids.length &&
+    value.deferred_card_ids.every((id) => cardIds.includes(id))
+  );
 }
 
 export function isDueCardPage(value: unknown): value is Page<DueCard> {

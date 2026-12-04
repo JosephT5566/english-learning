@@ -1,4 +1,4 @@
-import type { DueCard } from "$lib/api/contracts";
+import type { DueCard, ReviewContext } from "$lib/api/contracts";
 
 export const card: DueCard = {
   id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -41,3 +41,18 @@ export const card: DueCard = {
     version: 7,
   },
 };
+
+export function dialogueFor(card_id: string): ReviewContext {
+  return {
+    card_id,
+    source: "cached",
+    kind: "sentences",
+    generated_on: "2026-12-03",
+    fallback: null,
+    content: {
+      sentences: ["A new scene."],
+      translation: "新場景。",
+      target_spans: [],
+    },
+  };
+}
