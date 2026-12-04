@@ -304,6 +304,22 @@ describe("assistant page composer and consent", () => {
     );
     render(AssistantPage);
     const input = await screen.findByLabelText("Ask the assistant");
+    expect(input).toHaveAttribute(
+      "aria-describedby",
+      "assistant-keyboard assistant-input-reason",
+    );
+    expect(document.getElementById("assistant-keyboard")).toHaveClass(
+      "sr-only",
+    );
+    expect(document.getElementById("assistant-keyboard")).toHaveTextContent(
+      /Shift\+Enter/,
+    );
+    expect(document.getElementById("assistant-input-reason")).toHaveClass(
+      "sr-only",
+    );
+    expect(document.getElementById("assistant-input-reason")).toHaveTextContent(
+      "Type a message to enable Send.",
+    );
     await fireEvent.keyDown(input, { key: "Enter" });
     expect(api.streamAssistantReply).not.toHaveBeenCalled();
     await fireEvent.input(input, { target: { value: "help me" } });
@@ -330,8 +346,11 @@ describe("assistant page composer and consent", () => {
       ).toBeInTheDocument(),
     );
     expect(
-      screen.getByText("Refreshing the page clears this conversation."),
-    ).toBeVisible();
+      screen.queryByText("Refreshing the page clears this conversation."),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Ask about your cards or what’s due for review."),
+    ).not.toBeInTheDocument();
   });
 
   it("remounts restored commands when switching directly between two owners", async () => {
