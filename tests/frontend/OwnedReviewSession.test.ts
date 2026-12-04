@@ -60,9 +60,9 @@ beforeEach(() => {
     .mockResolvedValue({ genai_consent_at: "2026-12-03T00:00:00Z" });
 });
 it("retains answered cards as fixed-TTL pending and disables submission on expiry", async () => {
-  const { container } = render(OwnedReview, { ownerId: 1 });
-  await screen.findByRole("button", { name: "Question card for resilient" });
-  await fireEvent.click(container.querySelector(".swipe--card")!);
+  render(OwnedReview, { ownerId: 1 });
+  await screen.findByRole("group", { name: "Question card for resilient" });
+  await fireEvent.click(screen.getByRole("button", { name: "Reveal meaning" }));
   await fireEvent.click(screen.getByRole("button", { name: "Knew it" }));
   await waitFor(() => expect(get(pendingReviewInfo).count).toBe(1));
   const saved = localStorage.getItem(PENDING_REVIEW_STORAGE_KEY);
@@ -90,7 +90,7 @@ it("starts a fresh review without consuming a historical replay result", async (
     },
   });
   render(OwnedReview, { ownerId: 1 });
-  await screen.findByRole("button", { name: "Question card for resilient" });
+  await screen.findByRole("group", { name: "Question card for resilient" });
   expect(
     screen.queryByText("Your review batch is saved!"),
   ).not.toBeInTheDocument();
@@ -99,7 +99,11 @@ it("starts a fresh review without consuming a historical replay result", async (
 
 it("shows the owned card's saved example before the flip", async () => {
   const { container } = render(OwnedReview, { ownerId: 1 });
-  await screen.findByText("Using the example already on this card.");
+  await waitFor(() =>
+    expect(container.querySelector(".card-front")).toHaveTextContent(
+      card.example_sentence!,
+    ),
+  );
   expect(container.querySelector(".card-front strong")).toHaveTextContent(
     card.term,
   );
@@ -162,7 +166,7 @@ it("opts in, renders accepted AI first and generates only deferred IDs", async (
   for (const draw of [0.9, 0.8, 0.2, 0.1]) draws.mockReturnValueOnce(draw);
   const { container } = render(OwnedReview, { ownerId: 1 });
   try {
-    await screen.findByRole("button", { name: "Question card for fourth" });
+    await screen.findByRole("group", { name: "Question card for fourth" });
   } finally {
     draws.mockRestore();
   }
@@ -173,9 +177,7 @@ it("opts in, renders accepted AI first and generates only deferred IDs", async (
   expect(surfaces[2].querySelector(".card-front")).toHaveTextContent(
     card.example_sentence!,
   );
-  expect(surfaces[2]).toHaveTextContent(
-    "Using the example already on this card.",
-  );
+  expect(surfaces[2]).not.toHaveTextContent("AI-generated");
   expect(api.getDueReviews).toHaveBeenCalledWith("en", 10, {
     includeDialogues: true,
   });
@@ -198,8 +200,12 @@ it.each([
   "generation_not_configured",
 ])("skips generation for %s or empty deferred list", async (code) => {
   due(code, code ? [card.id] : []);
-  render(OwnedReview, { ownerId: 1 });
-  await screen.findAllByText("Using the example already on this card.");
+  const { container } = render(OwnedReview, { ownerId: 1 });
+  await waitFor(() =>
+    expect(container.querySelector(".card-front")).toHaveTextContent(
+      card.example_sentence!,
+    ),
+  );
   expect(api.getDueReviews).toHaveBeenCalledWith("en", 10, {
     includeDialogues: true,
   });
@@ -218,7 +224,9 @@ it.each(["resolve", "retry"])(
       ?.includes(second.term)
       ? card
       : second;
-    await fireEvent.click(surfaces[0]);
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Reveal meaning" }),
+    );
     if (mode === "retry") {
       api.generateReviewDialogues.mockRejectedValue(
         new ApiClientError("down", "api", true, 502),
@@ -239,20 +247,22 @@ it.each(["resolve", "retry"])(
         remaining.id,
       ]);
       await waitFor(() =>
-        expect(surfaces[1]).toHaveTextContent(
-          "Using the example already on this card.",
-        ),
+        expect(surfaces[1]).not.toHaveTextContent("Preparing a new scene"),
       );
+      expect(surfaces[1].querySelector(".card-front")).toHaveTextContent(
+        remaining.example_sentence!,
+      );
+      expect(surfaces[1]).not.toHaveTextContent("AI-generated");
     } else {
       post.resolve([dialogueFor(card.id), dialogueFor(second.id)]);
       await waitFor(() =>
         expect(surfaces[1]).toHaveTextContent("AI-generated"),
       );
     }
-    await fireEvent.click(surfaces[0]);
-    expect(surfaces[0]).toHaveTextContent(
-      "Using the example already on this card.",
+    expect(surfaces[0].querySelector(".card-front")).toHaveTextContent(
+      card.example_sentence!,
     );
+    expect(surfaces[0]).not.toHaveTextContent("Preparing a new scene");
     expect(surfaces[0]).not.toHaveTextContent("AI-generated");
   },
 );
@@ -284,8 +294,12 @@ it.each([
         },
       ],
     });
-  render(OwnedReview, { ownerId: 1 });
-  await screen.findAllByText("Using the example already on this card.");
+  const { container } = render(OwnedReview, { ownerId: 1 });
+  await waitFor(() =>
+    expect(container.querySelector(".card-front")).toHaveTextContent(
+      card.example_sentence!,
+    ),
+  );
   expect(api.generateReviewDialogues).toHaveBeenCalledTimes(1);
 });
 it.each(["GET", "POST"])(
@@ -323,7 +337,9 @@ it.each(["GET", "POST"])(
     random.mockRestore();
     expect(top).toHaveAccessibleName("Question card for resilient");
     const remaining = second;
-    await fireEvent.click(top);
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Reveal meaning" }),
+    );
     await fireEvent.click(screen.getByRole("button", { name: "Knew it" }));
     api.generateReviewDialogues.mockResolvedValue({
       items: [dialogueFor(remaining.id)],
@@ -357,9 +373,9 @@ it("ignores the old POST after conflict and reload of the same card", async () =
   api.submitReviews.mockRejectedValue(
     new ApiClientError("conflict", "api", false, 409),
   );
-  const { container } = render(OwnedReview, { ownerId: 1 });
+  render(OwnedReview, { ownerId: 1 });
   await screen.findByText(/Preparing a new scene/);
-  await fireEvent.click(container.querySelector(".swipe--card")!);
+  await fireEvent.click(screen.getByRole("button", { name: "Reveal meaning" }));
   await fireEvent.click(screen.getByRole("button", { name: "Knew it" }));
   await fireEvent.click(
     await screen.findByRole("button", { name: "Submit Results" }),
@@ -404,9 +420,18 @@ it.each([undefined, "unrecognized"])(
     const post = pendingPost();
     const { container } = render(OwnedReview, { ownerId: 1 });
     await screen.findByText(/Preparing a new scene/);
-    await fireEvent.click(container.querySelector(".swipe--card")!);
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Reveal meaning" }),
+    );
     post.reject(new ApiClientError("forbidden", "api", true, 403, code));
-    await screen.findByText("Using the example already on this card.");
+    await waitFor(() =>
+      expect(container.querySelector(".card-front")).not.toHaveTextContent(
+        "Preparing a new scene",
+      ),
+    );
+    expect(container.querySelector(".card-front")).toHaveTextContent(
+      card.example_sentence!,
+    );
     expect(api.generateReviewDialogues).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "Grant consent" })).toBeNull();
     expect(screen.getByRole("button", { name: "Knew it" })).toBeEnabled();

@@ -213,6 +213,9 @@ it.each([
 it("omits the guest caption online", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   render(GuestReview);
-  await screen.findByText("Flip the card to reveal the answer.");
+  await screen.findByRole("button", { name: "Reveal meaning" });
+  expect(
+    screen.getByText(/Reveal the answer with the Reveal meaning button/),
+  ).toHaveClass("sr-only");
   expect(screen.queryByText(/Offline ·/)).not.toBeInTheDocument();
 });

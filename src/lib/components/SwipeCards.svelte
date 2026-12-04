@@ -10,6 +10,7 @@
 	import _clamp from 'lodash/clamp';
 	import Icon from '@iconify/svelte';
 	import classNames from 'classnames';
+	import { tick } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import Modal from '$lib/components/Modal.svelte';
 
@@ -25,6 +26,8 @@
 		contextual = false,
 		contexts = {},
 		contextState = 'fallback',
+		// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Reserved for the paper-turn reveal.
+		pageTurn = false,
 	}: {
 		wordList?: readonly StudyCard[];
 		studyDirection?: StudyDirection;
@@ -32,6 +35,7 @@
 		onComplete?: () => void;
 		answerDisabled?: boolean;
 		contextual?: boolean;
+		pageTurn?: boolean;
 		contexts?: Readonly<Record<string, ReviewContext | undefined>>;
 		contextState?: ContextState | Readonly<Record<string, ContextState>>;
 	} = $props();
@@ -60,9 +64,8 @@
 		startX: number;
 		startY: number;
 		pointerId: number;
-		showAnswer: boolean;
 		isBack: boolean; // ⇦ front/back state
-		moved: boolean; // ⇦ small movement guard to avoid click-after-drag flipping
+		dragging: boolean;
 		moveHist: { x: number; y: number; t: number }[]; // 近期移動歷史，用於估算速度
 	};
 	const scratch = new WeakMap<HTMLElement, Scratch>();
@@ -181,33 +184,35 @@
 		timers.add(timer);
 	}
 
-	function toggleCard(el: HTMLElement) {
-		const s = scratch.get(el);
-		if (!s || el !== topCardEl() || isClickAndSwiping) return;
+	async function reveal(el = topCardEl()) {
+		const s = el ? scratch.get(el) : undefined;
+		if (!el || !s || s.isBack || el !== topCardEl() || isClickAndSwiping) return;
 
 		if (contextual && currentWord && !hasFlipped(currentWord.id)) {
 			revealed.set(currentWord.id, cardContext(currentWord.id));
 		}
-		s.isBack = !s.isBack;
-		el.classList.toggle('is-back', s.isBack);
-		isTopCardBack = s.isBack;
-		announcement = s.isBack
-			? `Answer revealed for ${currentWord?.term ?? 'this card'}. Choose how well you remembered it.`
-			: `Question shown for ${currentWord?.term ?? 'this card'}.`;
+		el.dataset.reveal = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+			? 'instant'
+			: 'css';
+		s.isBack = true;
+		el.classList.add('is-back');
+		isTopCardBack = true;
+		announcement = `Answer revealed for ${currentWord?.term ?? 'this card'}. Choose how well you remembered it.`;
 
-		if (!s.isBack) {
-			swipeX = 0;
-			clearBadge();
-		}
+		await tick();
+		if (el === topCardEl()) el.focus();
 	}
 
 	function handleCardKeydown(event: KeyboardEvent, index: number) {
 		if (index !== currentWordIndex || event.repeat || isClickAndSwiping) return;
-		const el = event.currentTarget as HTMLElement;
+		const el = event.currentTarget;
+		if (!(el instanceof HTMLElement)) return;
 
 		if (event.key === 'Enter' || event.key === ' ') {
-			event.preventDefault();
-			toggleCard(el);
+			if (!isTopCardBack && event.target === el) {
+				event.preventDefault();
+				void reveal(el);
+			}
 			return;
 		}
 
@@ -227,9 +232,8 @@
 			startX: 0,
 			startY: 0,
 			pointerId: -1,
-			showAnswer: false,
 			isBack: false, // start face-up (front)
-			moved: false,
+			dragging: false,
 			moveHist: [],
 		});
 
@@ -247,29 +251,44 @@
 
 		function onDown(e: PointerEvent) {
 			const s = scratch.get(el)!;
-			if (s.down) return;
-			// Only the top card AND only on back side can start dragging
+			if (s.down || e.button !== 0) return;
 			if (answerDisabled || !canAnswerCard(el === topCardEl(), s.isBack, isClickAndSwiping)) {
 				return;
 			}
 
-			el.setPointerCapture(e.pointerId);
 			s.down = true;
 			s.pointerId = e.pointerId;
-			s.startX = e.clientX - s.x;
-			s.startY = e.clientY - s.y;
-			s.moved = false;
-			el.classList.add('moving');
-			s.moveHist = [{ x: s.x, y: s.y, t: performance.now() }];
+			s.startX = e.clientX;
+			s.startY = e.clientY;
+			s.moveHist = [{ x: 0, y: 0, t: performance.now() }];
 		}
 
 		function onMove(e: PointerEvent) {
 			const s = scratch.get(el)!;
 			if (!s.down || s.pointerId !== e.pointerId) return;
-			s.x = e.clientX - s.startX;
-			s.y = e.clientY - s.startY;
+			const dx = e.clientX - s.startX;
+			const dy = e.clientY - s.startY;
+			if (!s.dragging) {
+				const selection = window.getSelection();
+				if (
+					answerDisabled ||
+					!canAnswerCard(el === topCardEl(), s.isBack, isClickAndSwiping) ||
+					(selection && !selection.isCollapsed) ||
+					(Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx))
+				) {
+					cancelDrag();
+					return;
+				}
+				if (Math.abs(dx) <= 10 || Math.abs(dx) <= 1.5 * Math.abs(dy)) return;
+
+				el.setPointerCapture(e.pointerId);
+				s.dragging = true;
+				el.classList.add('moving');
+			}
+
+			s.x = dx;
+			s.y = dy;
 			s.rot = s.x * 0.03 * (s.y / 80);
-			if (Math.abs(s.x) > 3 || Math.abs(s.y) > 3) s.moved = true;
 
 			// 記錄移動歷史（僅保留最近 ~120ms）
 			const now = performance.now();
@@ -332,8 +351,13 @@
 			if (!s.down || s.pointerId !== e.pointerId) return;
 			s.down = false;
 			s.pointerId = -1;
+			if (!s.dragging) return;
+			s.dragging = false;
 			if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
-			if (answerDisabled) { snapBack(); return; }
+			if (answerDisabled || !canAnswerCard(el === topCardEl(), s.isBack, isClickAndSwiping)) {
+				snapBack();
+				return;
+			}
 			// decide: 距離或速度達門檻就飛出
 			const { vx } = velocityOf(s.moveHist);
 			const fast = Math.abs(vx) > VELOCITY_THRESHOLD;
@@ -344,35 +368,31 @@
 			}
 		}
 
-		function cancelDrag() {
+		function cancelDrag(event?: Event) {
 			const s = scratch.get(el);
 			if (!s?.down) return;
+			if (event && 'pointerId' in event && event.pointerId !== s.pointerId) return;
+			// Touch can transfer implicit capture from a child to the card.
+			if (event?.type === 'lostpointercapture' && event.target !== el) return;
 			s.down = false;
-			if (s.pointerId >= 0 && el.hasPointerCapture(s.pointerId)) {
-				el.releasePointerCapture(s.pointerId);
-			}
+			const pointerId = s.pointerId;
 			s.pointerId = -1;
-			s.moved = true;
+			if (!s.dragging) return;
+			s.dragging = false;
+			if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId);
 			snapBack();
 		}
 
-		// Click-to-flip (front<->back), but ignore if it was actually a drag
-		function onClick() {
-			const s = scratch.get(el)!;
-			if (s.down || s.moved) {
-				s.moved = false;
-				return; // was a drag, not a click
-			}
-
-			toggleCard(el);
+		function onLeave(event: PointerEvent) {
+			if (!scratch.get(el)?.dragging) cancelDrag(event);
 		}
 
 		el.addEventListener('pointerdown', onDown);
 		el.addEventListener('pointermove', onMove);
 		el.addEventListener('pointerup', onUp);
+		el.addEventListener('pointerleave', onLeave);
 		el.addEventListener('pointercancel', cancelDrag);
 		el.addEventListener('lostpointercapture', cancelDrag);
-		el.addEventListener('click', onClick);
 		window.addEventListener('blur', cancelDrag);
 
 		return () => {
@@ -381,7 +401,7 @@
 			el.removeEventListener('pointerup', onUp);
 			el.removeEventListener('pointercancel', cancelDrag);
 			el.removeEventListener('lostpointercapture', cancelDrag);
-			el.removeEventListener('click', onClick);
+			el.removeEventListener('pointerleave', onLeave);
 			window.removeEventListener('blur', cancelDrag);
 			scratch.delete(el);
 		};
@@ -394,36 +414,22 @@
 	) {
 		const el = topCardEl();
 		const s = el ? scratch.get(el) : undefined;
-		if (answerDisabled || !el || !s || !canAnswerCard(true, s.isBack, isClickAndSwiping)) {
+		if (answerDisabled || !el || !s || s.dragging || !canAnswerCard(true, s.isBack, isClickAndSwiping)) {
 			return;
 		}
 
 		isClickAndSwiping = true;
 		el.classList.add('click-and-swiping');
 
-		const st = s || {
-			x: 0,
-			y: 0,
-			rot: isYes ? -0.3 : 0.3,
-			down: false,
-			startX: 0,
-			startY: 0,
-			pointerId: -1,
-			showAnswer: false,
-			isBack: true,
-			moved: false,
-			moveHist: [],
-		};
-		scratch.set(el, st);
-		st.x = isYes ? 200 : -200;
-		st.y = -80;
+		s.x = isYes ? 200 : -200;
+		s.y = -80;
 		isTopCardBack = false; // reset state
 
 		updateFinishedCard(decision);
 
 		requestAnimationFrame(() => {
 			const moveOutWidth = document.body.clientWidth * 1.2 * (isYes ? 1 : -1);
-			el.style.transform = `translate(${moveOutWidth}px, -120px) rotate(${st.rot}deg)`;
+			el.style.transform = `translate(${moveOutWidth}px, -120px) rotate(${s.rot}deg)`;
 			el.dataset.removed = '1';
 
 			schedule(() => {
@@ -602,12 +608,9 @@
 		</div>
 	{:else}
 		<div class="review-guidance sr-only" id="review-guidance">
-			<p>
-				{isTopCardBack
-					? 'Choose how well you remembered it.'
-					: contextual ? 'Think of the meaning first, then flip.' : 'Flip the card to reveal the answer.'}
-			</p>
-			<span>{isTopCardBack ? 'Swipe or press 1–4' : 'Click, tap, or press Enter'}</span>
+			{isTopCardBack
+				? 'Choose how well you remembered it with the rating buttons, keys 1 through 4, or a swipe.'
+				: 'Reveal the answer with the Reveal meaning button, or press Enter or Space on the card.'}
 		</div>
 
 		<div class="swipe--status">
@@ -655,14 +658,18 @@
 				{@const description = contextual
 					? `review-guidance review-face-${i}-${isTopCardBack ? 'back' : 'front'}`
 					: 'review-guidance'}
+				<!-- The focused card supports reveal and rating shortcuts. -->
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 				<div
 					class="swipe--card rounded-2xl"
-					role="button"
+					role="group"
+					aria-roledescription="card"
 					tabindex={i === currentWordIndex ? 0 : -1}
 					aria-label={`${isTopCardBack && i === currentWordIndex ? 'Answer' : 'Question'} card for ${f.title}`}
-					aria-expanded={i === currentWordIndex ? isTopCardBack : false}
 					aria-describedby={i === currentWordIndex ? description : undefined}
-					aria-keyshortcuts="Enter Space 1 2 3 4"
+					aria-keyshortcuts={i === currentWordIndex
+						? isTopCardBack ? '1 2 3 4' : 'Enter Space'
+						: undefined}
 					aria-hidden={i !== currentWordIndex}
 					onkeydown={(event) => handleCardKeydown(event, i)}
 				>
@@ -683,14 +690,11 @@
 							{#if contextual && state === 'loading' && (!faces || faces.savedExample)}
 								<div class="text-center text-xs text-slate-600" role="status">
 									<span aria-hidden="true" class="mr-1 inline-block size-3 rounded-full border-2 border-slate-300 border-t-slate-600 motion-safe:animate-spin"></span>Preparing a new scene…
-									<p>You can flip the card while this loads.</p>
 								</div>
 							{:else if state === 'ready' && faces && !faces.savedExample && (context?.source === 'generated' || context?.source === 'cached')}
 								<p class="text-center text-xs text-slate-600">
 									AI-generated{context.generated_on ? ' · ' + new Date(context.generated_on + 'T00:00:00').toLocaleDateString('zh-TW') : ''}
 								</p>
-							{:else if faces?.savedExample && state === 'fallback'}
-								<p class="text-center text-xs text-slate-600">Using the example already on this card.</p>
 							{/if}
 							{#if !contextual && f.lessonDate}
 								<div class="lesson-date chip bg-gray-100">{f.lessonDate}</div>
@@ -783,19 +787,30 @@
 
 	{#if hasCards && !isEnded}
 		<div class="swipe--buttons" aria-label="Review answer">
-			{#each answerOptions as option (option.decision)}
+			{#if isTopCardBack}
+				{#each answerOptions as option (option.decision)}
+					<button
+						id={option.decision.replace('_', '-')}
+						class:positive={option.isYes}
+						onclick={() => programmaticSwipe(option.isYes, option.decision, true)}
+						disabled={answerDisabled || isClickAndSwiping}
+						aria-label={option.label}
+					>
+						<Icon icon={option.icon} width="26px" height="26px" aria-hidden="true" />
+						<span>{option.label}</span>
+						<kbd>{option.shortcut}</kbd>
+					</button>
+				{/each}
+			{:else}
 				<button
-					id={option.decision.replace('_', '-')}
-					class:positive={option.isYes}
-					onclick={() => programmaticSwipe(option.isYes, option.decision)}
-					disabled={answerDisabled || isClickAndSwiping || !isTopCardBack}
-					aria-label={option.label}
+					type="button"
+					id="reveal-meaning"
+					disabled={isClickAndSwiping}
+					onclick={() => void reveal()}
 				>
-					<Icon icon={option.icon} width="26px" height="26px" aria-hidden="true" />
-					<span>{option.label}</span>
-					<kbd>{option.shortcut}</kbd>
+					Reveal meaning
 				</button>
-			{/each}
+			{/if}
 		</div>
 	{/if}
 </div>
@@ -853,7 +868,6 @@
 	.swipe--cards {
 		min-height: 0;
 		flex: 1;
-		max-height: min(500px, 112.5vw);
 		margin-top: 8px;
 		display: flex;
 		position: relative;
@@ -865,9 +879,7 @@
 		display: inline-block;
 		width: 90vw;
 		max-width: 400px;
-		height: auto;
-		max-height: 100%;
-		aspect-ratio: 4 / 5;
+		height: 100%;
 		position: absolute;
 		transform-origin: top center;
 		overflow: hidden;
@@ -875,7 +887,6 @@
 		touch-action: pan-y;
 		backface-visibility: hidden;
 		contain: layout paint;
-		cursor: pointer;
 		outline: none;
 	}
 	.swipe--card:focus-visible {
@@ -908,6 +919,12 @@
 		overflow-x: hidden;
 		overflow-y: auto;
 		overscroll-behavior: contain;
+		user-select: text;
+	}
+
+	.card-face,
+	.back-content {
+		touch-action: pan-y;
 	}
 
 	.card-front .q {
@@ -1053,6 +1070,12 @@
 			background-color 150ms ease,
 			border-color 150ms ease;
 	}
+	.swipe--buttons #reveal-meaning {
+		grid-column: 1 / -1;
+		border-color: #bfdbfe;
+		background: #eff6ff;
+		color: #1e40af;
+	}
 	.swipe--buttons button.positive {
 		border-color: #a7f3d0;
 		background: #ecfdf5;
@@ -1098,7 +1121,9 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.swipe--card .card-inner,
+		.swipe--card .card-inner {
+			transition: none;
+		}
 		:global(.swipe--card.click-and-swiping),
 		.swipe--buttons button {
 			transition-duration: 1ms;
