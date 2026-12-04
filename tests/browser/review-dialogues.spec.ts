@@ -7,7 +7,7 @@ const second = {
   id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
   term: "second",
 };
-const batch = { prompt_version: "dialogue-v1", code: null };
+const batch = { prompt_version: "dialogue-v2", code: null };
 for (const flipEarly of [true, false]) {
   test(`owned review resolves deferred context with early flip ${flipEarly}`, async ({
     page,

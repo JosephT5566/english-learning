@@ -232,7 +232,6 @@ function isReviewContext(value: unknown, cardIds: readonly string[]): boolean {
   if (
     (source !== "generated" && source !== "cached") ||
     !isRecord(content) ||
-    typeof content.translation !== "string" ||
     !Array.isArray(content.target_spans)
   )
     return false;

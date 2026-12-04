@@ -140,7 +140,6 @@ export function contextFaces(
     context?.card_id === card.id &&
     content &&
     typeof content === "object" &&
-    hasText(content.translation) &&
     Array.isArray(content.target_spans)
   ) {
     if (

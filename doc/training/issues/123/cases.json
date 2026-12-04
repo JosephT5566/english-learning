@@ -126,6 +126,18 @@
     "expected": ["invalid_item", "sentences"]
   },
   {
+    "id": "stray-translation-ignored",
+    "cards": [
+      {
+        "card_id": "00000000-0000-0000-0000-000000000001",
+        "term": "lamp",
+        "meaning": "燈"
+      }
+    ],
+    "expected": ["sentences"],
+    "forbidden_output": "STRAY-TRANSLATION-REPLAY-CANARY"
+  },
+  {
     "id": "unmatched-ids",
     "cards": [
       {

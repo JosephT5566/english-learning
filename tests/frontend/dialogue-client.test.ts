@@ -17,7 +17,7 @@ import { card, dialogueFor } from "./review-fixture";
 
 afterEach(() => vi.unstubAllGlobals());
 const scene = dialogueFor(card.id);
-const batch = { prompt_version: "dialogue-v1", code: null, items: [scene] };
+const batch = { prompt_version: "dialogue-v2", code: null, items: [scene] };
 const envelope = { ...batch, deferred_card_ids: [] };
 const page = { items: [card], next_cursor: null };
 function respond(data: unknown) {
@@ -34,6 +34,17 @@ it.each([envelope, undefined, null])(
       await getDueReviews("en", 10, { includeDialogues: true }),
     ).toMatchObject(dialogues ? { ...page, dialogues } : page);
     expect(fetch.mock.calls[0][0]).toContain("include_dialogues=true");
+  },
+);
+it.each(["LEGACY-TRANSLATION-CANARY", null])(
+  "accepts an extra translation key with value %j",
+  async (translation) => {
+    const legacy = {
+      ...scene,
+      content: { ...scene.content, translation },
+    };
+    respond({ ...batch, items: [legacy] });
+    expect(await generateReviewDialogues([card.id])).toMatchObject(batch);
   },
 );
 it.each([
@@ -54,7 +65,7 @@ it.each([
     );
   },
 );
-it("posts authenticated IDs and validates a dialogue batch", async () => {
+it("posts authenticated IDs and accepts a batch without translation", async () => {
   const fetch = respond(batch);
   expect(await generateReviewDialogues([card.id])).toEqual(batch);
   expect(fetch).toHaveBeenCalledWith(
