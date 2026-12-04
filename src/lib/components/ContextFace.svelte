@@ -33,14 +33,15 @@
     max-width: 86%;
     border-radius: 1rem 1rem 1rem 0.375rem;
     padding: 0.5rem 0.75rem;
-    background: color-mix(in srgb, var(--color-theme-2) 12%, white);
+    background: #e8eef4;
+    color: #20394e;
     font-size: 0.9375rem;
     line-height: 1.4;
   }
   .reply {
     align-self: flex-end;
     border-radius: 1rem 1rem 0.375rem 1rem;
-    background: color-mix(in srgb, var(--color-theme-2) 22%, white);
+    background: #d5e4f2;
   }
   .sentence {
     margin: 0.25rem 0.5rem;

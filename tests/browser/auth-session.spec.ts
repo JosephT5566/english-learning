@@ -43,7 +43,10 @@ async function createPendingThenExpire(page: Page) {
     return route.continue();
   });
   await openPrivateReview(page);
-  await page.locator('.swipe--card[aria-hidden="false"]').click();
+  await page.locator("#reveal-meaning").click();
+  await expect(
+    page.locator('.swipe--card[aria-hidden="false"]'),
+  ).toHaveAttribute("data-reveal", /.+/);
   await page.getByRole("button", { name: "Knew it", exact: true }).click();
   await page
     .getByRole("button", { name: "Submit Results", exact: true })
@@ -394,7 +397,10 @@ test("sign-out warns only when pending answers exist and reports their count", a
   page,
 }) => {
   await openPrivateReview(page);
-  await page.locator('.swipe--card[aria-hidden="false"]').click();
+  await page.locator("#reveal-meaning").click();
+  await expect(
+    page.locator('.swipe--card[aria-hidden="false"]'),
+  ).toHaveAttribute("data-reveal", /.+/);
   await page.getByRole("button", { name: "Knew it", exact: true }).click();
   await page.getByRole("button", { name: /Account menu for/ }).click();
   await expect(

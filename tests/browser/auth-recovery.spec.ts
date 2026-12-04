@@ -44,7 +44,10 @@ async function openReview(page: Page) {
 }
 
 async function answerReview(page: Page) {
-  await page.locator('.swipe--card[aria-hidden="false"]').click();
+  await page.locator("#reveal-meaning").click();
+  await expect(
+    page.locator('.swipe--card[aria-hidden="false"]'),
+  ).toHaveAttribute("data-reveal", /.+/);
   await page.getByRole("button", { name: "Knew it", exact: true }).click();
   const raw = await page.evaluate(
     (key) => localStorage.getItem(key),

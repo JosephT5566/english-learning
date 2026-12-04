@@ -81,9 +81,9 @@ afterEach(() => {
 });
 
 async function startReplay() {
-  const { container } = render(OwnedReview, { ownerId: 1 });
-  await screen.findByRole("button", { name: "Question card for resilient" });
-  await fireEvent.click(container.querySelector(".swipe--card")!);
+  render(OwnedReview, { ownerId: 1 });
+  await screen.findByRole("group", { name: "Question card for resilient" });
+  await fireEvent.click(screen.getByRole("button", { name: "Reveal meaning" }));
   vi.useFakeTimers({
     toFake: [
       "setTimeout",
@@ -96,9 +96,7 @@ async function startReplay() {
   await vi.advanceTimersByTimeAsync(1100);
   vi.useRealTimers();
   await screen.findByText("2 / 2");
-  await fireEvent.click(
-    container.querySelector('.swipe--card[aria-hidden="false"]')!,
-  );
+  await fireEvent.click(screen.getByRole("button", { name: "Reveal meaning" }));
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Knew it" })).toBeEnabled(),
   );

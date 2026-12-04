@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "check:bundle": "node scripts/check-review-bundle.mjs",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "api:schema": "uv run --project apps/api python apps/api/scripts/export_openapi.py",
     "api:generate": "npm run api:schema && openapi-typescript apps/api/openapi.json -o src/lib/api/generated.ts",
@@ -33,6 +34,7 @@
     "@tailwindcss/vite": "^4.0.0",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/svelte": "^5.4.2",
+    "@types/three": "0.170.0",
     "eslint": "^9.18.0",
     "eslint-config-prettier": "^10.0.1",
     "eslint-plugin-svelte": "^3.0.0",
@@ -64,7 +66,9 @@
     "ajv-formats": "^3.0.1",
     "bits-ui": "^2.19.2",
     "classnames": "^2.5.1",
+    "html-to-image": "1.11.13",
     "jsonc-parser": "^3.3.1",
-    "lodash": "^4.17.21"
+    "lodash": "^4.17.21",
+    "three": "0.170.0"
   }
 }

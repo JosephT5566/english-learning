@@ -8,8 +8,8 @@ const second = {
   term: "second",
 };
 const batch = { prompt_version: "dialogue-v2", code: null };
-for (const flipEarly of [true, false]) {
-  test(`owned review resolves deferred context with early flip ${flipEarly}`, async ({
+for (const revealEarly of [true, false]) {
+  test(`owned review resolves deferred context with early reveal ${revealEarly}`, async ({
     page,
   }) => {
     await installMockGis(page);
@@ -44,31 +44,42 @@ for (const flipEarly of [true, false]) {
     const active = page.locator('.swipe--card[aria-hidden="false"]');
     await expect(active).toHaveAccessibleName("Question card for second");
     await expect(active.locator(".card-front")).toContainText("AI-generated");
-    await active.press("Enter");
-    await page.getByRole("button", { name: "Knew it" }).click();
+    const answer = page.getByRole("button", { name: "Knew it" });
+    await expect(answer).toHaveCount(0);
+    await page.locator("#reveal-meaning").click();
+    await expect(active).toHaveAttribute("data-reveal", /.+/);
+    await expect(answer).toBeVisible();
+    await answer.click();
     await expect(active.locator(".card-front")).toContainText(
       "Preparing a new scene",
     );
-    if (flipEarly) {
-      await expect(async () => {
-        await active.press("Enter");
-        await expect(active).toHaveAttribute("aria-expanded", "true", {
-          timeout: 100,
-        });
-      }).toPass();
+    if (revealEarly) {
+      const reveal = page.locator("#reveal-meaning");
+      await expect(reveal).toBeEnabled();
+      await expect(answer).toHaveCount(0);
+      await reveal.click();
+      await expect(active).toHaveAttribute("data-reveal", /.+/);
+      await expect(answer).toBeVisible();
     }
     const response = page.waitForResponse((r) =>
       r.url().endsWith("/v1/reviews/dialogues"),
     );
     release();
     await (await response).finished();
-    if (flipEarly) await active.press("Enter");
+    if (revealEarly) {
+      await active.press("Enter");
+      await expect(active).toHaveAccessibleName(`Answer card for ${card.term}`);
+    }
     await expect(active.locator(".card-front")).toContainText(
-      flipEarly ? card.example_sentence! : "AI-generated",
+      revealEarly ? card.example_sentence! : "AI-generated",
     );
-    await expect(active.locator(".card-front")).toContainText(
-      flipEarly ? "Using the example already on this card." : "A new scene.",
-    );
+    if (revealEarly) {
+      await expect(active.locator(".card-front")).not.toContainText(
+        "A new scene.",
+      );
+    } else {
+      await expect(active.locator(".card-front")).toContainText("A new scene.");
+    }
     expect(
       dueUrls.map((url) => new URL(url).searchParams.get("include_dialogues")),
     ).toEqual(["true"]);
@@ -102,8 +113,10 @@ test("consent leaves the card and answer controls usable at 390px", async ({
   ).toBeInViewport();
   const active = page.locator('.swipe--card[aria-hidden="false"]');
   await expect(active).toBeInViewport();
-  await active.press("Enter");
   const answer = page.getByRole("button", { name: "Knew it" });
+  await expect(answer).toHaveCount(0);
+  await active.press("Enter");
+  await expect(active).toHaveAttribute("data-reveal", /.+/);
   await expect(answer).toBeInViewport({ ratio: 1 });
   await answer.click();
   await expect(

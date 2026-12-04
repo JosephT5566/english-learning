@@ -202,8 +202,8 @@ language switches, chips, and badges. Borders are thin and cool blue; the left b
 management rows and amber rule on recovery notices provide directional emphasis without extra
 containers.
 
-The review card is the signature silhouette: a compact portrait rectangle with an `8px` face
-radius, stacked behind sibling cards and physically flipped or moved. Large overlay panels retain
+The review card is the signature silhouette: a portrait rectangle with an `8px` face radius
+that sits in a stack and moves when rated. Large overlay panels retain
 soft `0.9rem` corners rather than becoming floating capsules.
 
 ## Components
@@ -250,12 +250,20 @@ with a filled selected item inside a pale bordered shell.
 
 ### Review Card
 
-The review card is the signature interaction. It centers one learning prompt, keeps metadata in
-small chips, flips in `0.35s`, and only allows the answer gesture after the back is visible. A
-physical swipe or button press moves the card out while rose and emerald answer states supply clear,
-temporary feedback. Owned contextual faces use labelled A/B bubbles for dialogue and left-aligned
-paragraphs for sentences, with bold targets and a small, muted AI attribution under generated or cached scenes.
-The back places the English term above the Chinese meaning and groups the saved card details there.
+The card fills the height between progress and controls. Its width is `90vw` with a
+`400px` cap. Both faces scroll and support native text selection. Select **Reveal meaning**
+or press Enter or Space on the focused card to reveal the answer once. Ratings and swipe
+gestures become available after reveal. Visible controls carry their own labels, with
+instructions available to screen readers.
+
+Owned review turns a snapshot of the front like a paper page in about 0.9 seconds and
+leaves the answer as live DOM. Guest review uses a CSS flip. Reduced motion switches
+faces immediately in either mode. Owned review also switches immediately when WebGL
+or the animation is unavailable.
+
+Owned contextual fronts use labelled A/B dialogue bubbles or left-aligned sentences,
+with bold targets and muted AI attribution. The back puts the English term above the
+Chinese meaning and groups the saved details there.
 
 ## Do's and Don'ts
 
@@ -264,7 +272,7 @@ The back places the English term above the Chinese meaning and groups the saved 
 - **Do** keep one study task or management decision visually dominant on each screen.
 - **Do** use Study Blue, cool borders, and paper surfaces as the default working vocabulary.
 - **Do** reserve pronounced shadows for selected states and true overlays.
-- **Do** preserve the card flip-before-answer behavior and tactile swipe feedback.
+- **Do** preserve the reveal-before-rating behavior and tactile swipe feedback.
 - **Do** let pills, subtle lift, and short transitions add playfulness without adding visual noise.
 
 ### Don't:

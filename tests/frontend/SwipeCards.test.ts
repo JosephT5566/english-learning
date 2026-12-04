@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import SwipeCards from "$lib/components/SwipeCards.svelte";
 import type { DueCard, ReviewContext } from "$lib/api/contracts";
@@ -73,13 +73,16 @@ describe("SwipeCards", () => {
 
   it("requires a flip before answering and emits only content-level answer fields", async () => {
     const onAnswer = vi.fn();
-    const { container } = render(SwipeCards, {
+    render(SwipeCards, {
       props: { wordList: [toOwnedStudyCard(card)], onAnswer },
     });
+    expect(
+      screen.queryByRole("button", { name: "Knew it" }),
+    ).not.toBeInTheDocument();
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Reveal meaning" }),
+    );
     const yes = screen.getByRole("button", { name: "Knew it" });
-
-    expect(yes).toBeDisabled();
-    await fireEvent.click(container.querySelector(".swipe--card")!);
     expect(yes).toBeEnabled();
     await fireEvent.click(yes);
 
@@ -94,23 +97,72 @@ describe("SwipeCards", () => {
     ).toBeInTheDocument();
   });
 
+  it.each(["button", "Enter", " "])(
+    "reveals once using %j",
+    async (control) => {
+      const onAnswer = vi.fn();
+      const { container } = render(SwipeCards, {
+        props: { wordList: [toOwnedStudyCard(card)], onAnswer },
+      });
+      const surface = container.querySelector<HTMLElement>(".swipe--card")!;
+      const ratings = ["Forgot", "Hard", "Almost", "Knew it"];
+      surface.focus();
+      for (const key of ["1", "2", "3", "4"]) {
+        await fireEvent.keyDown(surface, { key });
+      }
+      expect(onAnswer).not.toHaveBeenCalled();
+      for (const name of ratings) {
+        expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+      }
+      if (control === "button") {
+        await fireEvent.click(
+          screen.getByRole("button", { name: "Reveal meaning" }),
+        );
+      } else {
+        await fireEvent.keyDown(surface, { key: control });
+      }
+      expect(surface).toHaveFocus();
+      expect(surface).toHaveAttribute("data-reveal", "css");
+      expect(
+        screen.queryByRole("button", { name: "Reveal meaning" }),
+      ).not.toBeInTheDocument();
+      for (const name of ratings) {
+        expect(screen.getByRole("button", { name })).toBeEnabled();
+      }
+      expect(await fireEvent.keyDown(surface, { key: "Enter" })).toBe(true);
+      expect(await fireEvent.keyDown(surface, { key: " " })).toBe(true);
+      expect(surface).toHaveAccessibleName(`Answer card for ${card.term}`);
+    },
+  );
+
+  it("keeps the question visible when the card face is clicked", async () => {
+    const { container } = render(SwipeCards, {
+      props: { wordList: [toOwnedStudyCard(card)] },
+    });
+    const surface = container.querySelector(".swipe--card")!;
+    await fireEvent.click(container.querySelector(".card-front h2")!);
+    expect(surface).toHaveAccessibleName(`Question card for ${card.term}`);
+  });
+
   it("supports a complete keyboard review path with explicit guidance", async () => {
     const onAnswer = vi.fn();
     render(SwipeCards, {
       props: { wordList: [toOwnedStudyCard(card)], onAnswer },
     });
-    const reviewCard = screen.getByRole("button", {
+    const reviewCard = screen.getByRole("group", {
       name: `Question card for ${card.term}`,
     });
 
     expect(
-      screen.getByText("Flip the card to reveal the answer."),
-    ).toBeInTheDocument();
+      screen.getByText(/Reveal the answer with the Reveal meaning button/),
+    ).toHaveClass("sr-only");
     reviewCard.focus();
     await fireEvent.keyDown(reviewCard, { key: "Enter" });
     expect(
-      screen.getByText("Choose how well you remembered it."),
-    ).toBeInTheDocument();
+      screen.getByText(
+        /Choose how well you remembered it with the rating buttons/,
+      ),
+    ).toHaveClass("sr-only");
 
     await fireEvent.keyDown(reviewCard, { key: "2" });
     await waitFor(() =>
@@ -153,7 +205,7 @@ describe("content-only review", () => {
       render(SwipeCards, {
         props: { wordList: [publicContent], onAnswer, onComplete },
       });
-      const reviewCard = screen.getByRole("button", {
+      const reviewCard = screen.getByRole("group", {
         name: "Question card for 続く",
       });
       expect(screen.getByText("つづく")).toBeInTheDocument();
@@ -183,7 +235,7 @@ describe("content-only review", () => {
         props: { wordList: [publicContent], onComplete },
       });
       await fireEvent.click(
-        screen.getByRole("button", { name: "Question card for 続く" }),
+        screen.getByRole("button", { name: "Reveal meaning" }),
       );
       const knewIt = screen.getByRole("button", { name: "Knew it" });
       await fireEvent.click(knewIt);
@@ -207,19 +259,20 @@ describe("content-only review", () => {
       render(SwipeCards, {
         props: { wordList: [publicContent], onAnswer, onComplete },
       });
-      const reviewCard = screen.getByRole("button", {
+      const reviewCard = screen.getByRole("group", {
         name: "Question card for 続く",
       });
+      const capture = vi.fn();
       Object.defineProperties(reviewCard, {
-        setPointerCapture: { value: vi.fn() },
+        setPointerCapture: { value: capture },
         hasPointerCapture: { value: () => true },
         releasePointerCapture: { value: vi.fn() },
       });
-      async function pointer(type: string, clientX: number) {
+      async function pointer(type: string, clientX: number, clientY = 0) {
         const event = new MouseEvent(type, {
           bubbles: true,
           clientX,
-          clientY: 0,
+          clientY,
         });
         Object.defineProperty(event, "pointerId", { value: 1 });
         await fireEvent(reviewCard, event);
@@ -229,9 +282,35 @@ describe("content-only review", () => {
       await pointer("pointerup", distance);
       expect(onAnswer).not.toHaveBeenCalled();
       expect(onComplete).not.toHaveBeenCalled();
-      await fireEvent.click(reviewCard);
+      await fireEvent.keyDown(reviewCard, { key: "Enter" });
+      await waitFor(() => expect(reviewCard).toHaveFocus());
+      const selection = window.getSelection()!;
+      const range = document.createRange();
+      range.selectNodeContents(reviewCard.querySelector(".card-back h2")!);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      expect(selection.toString()).toBe(publicContent.meaning);
+      try {
+        await pointer("pointerdown", 0);
+        await pointer("pointermove", distance);
+        await pointer("pointerup", distance);
+        expect(capture).not.toHaveBeenCalled();
+        expect(onAnswer).not.toHaveBeenCalled();
+      } finally {
+        selection.removeAllRanges();
+      }
+
       await pointer("pointerdown", 0);
+      await pointer("pointermove", 2, 20);
+      await pointer("pointermove", distance, 20);
+      await pointer("pointerup", distance, 20);
+      expect(capture).not.toHaveBeenCalled();
+      expect(onAnswer).not.toHaveBeenCalled();
+
+      await pointer("pointerdown", 0);
+      expect(capture).not.toHaveBeenCalled();
       await pointer("pointermove", distance);
+      expect(capture).toHaveBeenCalledOnce();
       await pointer("pointerup", distance);
       await pointer("pointerup", distance);
       expect(onAnswer).toHaveBeenCalledExactlyOnceWith({
@@ -260,19 +339,19 @@ describe("content-only review", () => {
       },
     });
     await fireEvent.click(
-      screen.getByRole("button", { name: "Question card for 続く" }),
+      screen.getByRole("button", { name: "Reveal meaning" }),
     );
     await fireEvent.click(screen.getByRole("button", { name: "Knew it" }));
     expect(onComplete).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Question card for second" }),
+        screen.getByRole("group", { name: "Question card for second" }),
       ).toBeVisible(),
     );
     await waitFor(
       async () => {
         await fireEvent.click(
-          screen.getByRole("button", { name: "Question card for second" }),
+          screen.getByRole("button", { name: "Reveal meaning" }),
         );
         expect(screen.getByRole("button", { name: "Knew it" })).toBeEnabled();
       },
@@ -344,14 +423,14 @@ it("keeps the revealed card viewable but blocks grading after session expiry", a
     onAnswer,
   });
   const surface = container.querySelector<HTMLElement>(".swipe--card")!;
-  await fireEvent.click(surface);
+  await fireEvent.click(screen.getByRole("button", { name: "Reveal meaning" }));
   const grade = screen.getByRole("button", { name: "Knew it" });
   expect(grade).toBeEnabled();
   await rerender({ answerDisabled: true });
   expect(grade).toBeDisabled();
   await fireEvent.keyDown(surface, { key: "4" });
   expect(onAnswer).not.toHaveBeenCalled();
-  expect(surface).toHaveAttribute("aria-expanded", "true");
+  expect(surface).toHaveAccessibleName(`Answer card for ${card.term}`);
   expect(surface).not.toHaveAttribute("data-removed");
 });
 
@@ -417,7 +496,7 @@ describe("contextual faces", () => {
   ])(
     "flips a labelled dialogue $label to the saved answer",
     async ({ content }) => {
-      const { front, back, container } = scene(
+      const { front, back } = scene(
         {
           ...dialogue,
           content,
@@ -434,10 +513,13 @@ describe("contextual faces", () => {
           el.textContent?.trim(),
         ),
       ).toEqual(["A Ready?", "B Stay resilient."]);
-      const grade = screen.getByRole("button", { name: "Knew it" });
-      expect(grade).toBeDisabled();
-      await fireEvent.click(container.querySelector(".swipe--card")!);
-      expect(grade).toBeEnabled();
+      expect(
+        screen.queryByRole("button", { name: "Knew it" }),
+      ).not.toBeInTheDocument();
+      await fireEvent.click(
+        screen.getByRole("button", { name: "Reveal meaning" }),
+      );
+      expect(screen.getByRole("button", { name: "Knew it" })).toBeEnabled();
       expect(back.querySelector("h2")).toHaveTextContent(card.meaning);
       expect(back.querySelectorAll("h2")).toHaveLength(1);
       expect(back.querySelector("header")).toHaveTextContent(
@@ -551,7 +633,10 @@ describe("contextual faces", () => {
   ])("uses the saved example for missing or malformed context", (context) => {
     const { front, back } = scene(context);
     expect(front.querySelector("strong")).toHaveTextContent("resilient");
-    expect(front).toHaveTextContent("Using the example already on this card.");
+    expect(front).toHaveTextContent(card.example_sentence!);
+    expect(front).not.toHaveTextContent(
+      "Using the example already on this card.",
+    );
     expect(front.querySelector(".chips, .lesson-date")).toBeNull();
     expect(front).not.toHaveTextContent("AI-generated");
     expect(back).not.toHaveTextContent("這個服務有韌性。");
@@ -571,11 +656,15 @@ describe("contextual faces", () => {
     expect(back.querySelector("h2")).toHaveTextContent(card.meaning);
   });
   it("keeps the saved example flippable during loading", async () => {
-    const { front, container } = scene(undefined, {}, "loading");
+    const { front } = scene(undefined, {}, "loading");
     expect(front).toHaveTextContent("Preparing a new scene…");
-    expect(front).toHaveTextContent("You can flip the card while this loads.");
+    expect(front).not.toHaveTextContent(
+      "You can flip the card while this loads.",
+    );
     expect(front).not.toHaveTextContent("Using the example");
-    await fireEvent.click(container.querySelector(".swipe--card")!);
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Reveal meaning" }),
+    );
     expect(screen.getByRole("button", { name: "Knew it" })).toBeEnabled();
   });
   it("leaves an invalid target unbolded", () => {
@@ -606,12 +695,177 @@ it.each(["fallback", "ready"] as const)(
     expect(fronts[0]).toHaveTextContent("Preparing a new scene");
     expect(fronts[0]).not.toHaveTextContent("AI-generated");
     expect(fronts[1]).toHaveTextContent("AI-generated");
-    await fireEvent.click(container.querySelector(".swipe--card")!);
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Reveal meaning" }),
+    );
     await rerender({ contexts: { [card.id]: dialogue }, contextState: state });
     expect(fronts[0]).toHaveTextContent(card.example_sentence!);
-    expect(fronts[0]).toHaveTextContent(
-      "Using the example already on this card.",
-    );
+    expect(fronts[0]).not.toHaveTextContent("Preparing a new scene");
     expect(fronts[0]).not.toHaveTextContent("AI-generated");
   },
 );
+
+const pageTurnMocks = vi.hoisted(() => ({
+  loadRasterizer: vi.fn(),
+  loadRenderer: vi.fn(),
+  snapshotFace: vi.fn(),
+  playPageTurn: vi.fn(),
+}));
+
+vi.mock("$lib/review/rasterize", () => {
+  pageTurnMocks.loadRasterizer();
+  return { snapshotFace: pageTurnMocks.snapshotFace };
+});
+
+vi.mock("$lib/review/page-curl", () => {
+  pageTurnMocks.loadRenderer();
+  return { playPageTurn: pageTurnMocks.playPageTurn };
+});
+
+describe("SwipeCards page turn", () => {
+  function setup({ pageTurn = true, reduced = false, webgl = true } = {}) {
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: reduced }));
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => (webgl ? Object.create(null) : null),
+    );
+    const { container, unmount } = render(SwipeCards, {
+      props: { wordList: [toOwnedStudyCard(card)], pageTurn },
+    });
+    return {
+      container,
+      unmount,
+      front: container.querySelector(".card-front"),
+      cardEl: screen.getByRole("group", {
+        name: "Question card for resilient",
+      }),
+      revealButton: screen.getByRole("button", { name: "Reveal meaning" }),
+    };
+  }
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.resetAllMocks();
+    pageTurnMocks.snapshotFace.mockResolvedValue(
+      document.createElement("canvas"),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["reduced motion", { reduced: true }, "instant"],
+    ["WebGL unavailable", { webgl: false }, "instant"],
+    ["guest review", { pageTurn: false }, "css"],
+  ] as const)(
+    "reveals without animation modules for %s",
+    async (_, options, method) => {
+      const { cardEl, revealButton } = setup(options);
+      await fireEvent.click(revealButton);
+      expect(screen.getByRole("button", { name: "Knew it" })).toBeEnabled();
+      expect(cardEl).toHaveAttribute("data-reveal", method);
+      expect(pageTurnMocks.loadRasterizer).not.toHaveBeenCalled();
+      expect(pageTurnMocks.loadRenderer).not.toHaveBeenCalled();
+    },
+  );
+
+  it("locks ratings and ignores repeat reveal until the page turn finishes", async () => {
+    let finish = () => {};
+    const promise = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    pageTurnMocks.playPageTurn.mockReturnValue(promise);
+    const { cardEl, front, revealButton } = setup();
+    const firstReveal = fireEvent.click(revealButton);
+    await fireEvent.click(revealButton);
+    await fireEvent.keyDown(cardEl, { key: "Enter" });
+    await fireEvent.keyDown(cardEl, { key: " " });
+    await firstReveal;
+    await waitFor(() =>
+      expect(pageTurnMocks.playPageTurn).toHaveBeenCalledOnce(),
+    );
+    expect(pageTurnMocks.snapshotFace).toHaveBeenCalledExactlyOnceWith(front);
+    expect(pageTurnMocks.snapshotFace).toHaveBeenCalledBefore(
+      pageTurnMocks.playPageTurn,
+    );
+    expect(cardEl).toHaveAttribute("data-turning", "true");
+    expect(cardEl).toHaveClass("is-back");
+    expect(cardEl.querySelector("canvas")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(revealButton).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Knew it" }),
+    ).not.toBeInTheDocument();
+
+    finish();
+    expect(
+      await screen.findByRole("button", { name: "Knew it" }),
+    ).toBeEnabled();
+    expect(cardEl).toHaveAttribute("data-reveal", "page-turn");
+    expect(cardEl).not.toHaveAttribute("data-turning");
+    expect(cardEl.querySelector("canvas")).toBeNull();
+    expect(cardEl).toHaveFocus();
+  });
+
+  it("does not pull focus back when the user moved elsewhere during the turn", async () => {
+    let finish = () => {};
+    pageTurnMocks.playPageTurn.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const { cardEl, revealButton } = setup();
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    await fireEvent.click(revealButton);
+    await waitFor(() =>
+      expect(pageTurnMocks.playPageTurn).toHaveBeenCalledOnce(),
+    );
+    outside.focus();
+    finish();
+    await screen.findByRole("button", { name: "Knew it" });
+    expect(cardEl).toHaveAttribute("data-reveal", "page-turn");
+    expect(outside).toHaveFocus();
+    outside.remove();
+  });
+
+  it("aborts the running turn on unmount", async () => {
+    pageTurnMocks.playPageTurn.mockImplementation(
+      (_canvas, _snapshot, options: { signal: AbortSignal }) =>
+        new Promise<void>((_, reject) => {
+          options.signal.addEventListener("abort", () =>
+            reject(options.signal.reason),
+          );
+        }),
+    );
+    const { revealButton, unmount } = setup();
+    await fireEvent.click(revealButton);
+    await waitFor(() =>
+      expect(pageTurnMocks.playPageTurn).toHaveBeenCalledOnce(),
+    );
+    const signal = pageTurnMocks.playPageTurn.mock.calls[0][2].signal;
+    expect(signal.aborted).toBe(false);
+    unmount();
+    expect(signal.aborted).toBe(true);
+  });
+
+  it.each(["snapshotFace", "playPageTurn"] as const)(
+    "reveals instantly when %s rejects",
+    async (step) => {
+      pageTurnMocks[step].mockRejectedValue(new Error("Animation failed"));
+      const { cardEl, revealButton } = setup();
+      await fireEvent.click(revealButton);
+      expect(
+        await screen.findByRole("button", { name: "Knew it" }),
+      ).toBeEnabled();
+      expect(pageTurnMocks[step]).toHaveBeenCalledOnce();
+      expect(cardEl).toHaveAttribute("data-reveal", "instant");
+      expect(cardEl).not.toHaveAttribute("data-turning");
+      expect(cardEl.querySelector("canvas")).toBeNull();
+    },
+  );
+});

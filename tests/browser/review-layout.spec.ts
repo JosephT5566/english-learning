@@ -36,7 +36,9 @@ async function expectReviewToFitViewport(page: Page) {
         Math.min(...cardRects.map((rect) => rect.top)),
       ),
       cardBottom: card.bottom,
-      cardWidth: card.width,
+      stackHeight: document
+        .querySelector(".swipe--cards")!
+        .getBoundingClientRect().height,
       cardHeight: card.height,
       controlsBottom: controls.bottom,
     };
@@ -47,7 +49,7 @@ async function expectReviewToFitViewport(page: Page) {
   expect(bounds.reviewBottom).toBeLessThanOrEqual(bounds.viewportHeight + 1);
   expect(bounds.cardTop).toBeGreaterThanOrEqual(bounds.progressBottom + 16);
   expect(bounds.cardBottom).toBeLessThanOrEqual(bounds.viewportHeight + 1);
-  expect(bounds.cardHeight).toBeLessThanOrEqual(bounds.cardWidth * 1.26);
+  expect(bounds.cardHeight).toBeCloseTo(bounds.stackHeight, 0);
   expect(bounds.controlsBottom).toBeLessThanOrEqual(bounds.viewportHeight + 1);
 }
 
@@ -105,8 +107,11 @@ for (const width of [390, 1280]) {
     await page.goto(new URL("review", baseURL).href);
     await expectReviewToFitViewport(page);
     const card = page.locator(".swipe--card");
-    await card.click();
-    await expect(card).toHaveAttribute("aria-expanded", "true");
+    const answer = page.getByRole("button", { name: "Knew it", exact: true });
+    await expect(answer).toHaveCount(0);
+    await page.locator("#reveal-meaning").click();
+    await expect(card).toHaveAttribute("data-reveal", /.+/);
+    await expect(answer).toBeVisible();
     const back = card.locator(".card-back");
     await back.evaluate(async (face) => {
       await Promise.all(
