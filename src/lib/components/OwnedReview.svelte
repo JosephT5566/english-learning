@@ -445,6 +445,7 @@
         {contexts}
         {contextState}
         contextual
+        pageTurn
         wordList={studyCards}
         onAnswer={recordAnswer}
         answerDisabled={!$canWrite || replayInProgress}
@@ -467,16 +468,12 @@
     <section class="review-status" aria-live="polite">
       <Icon icon="svg-spinners:pulse-multiple" width="100px" height="100px" />
       <h1>Saving your review...</h1>
-      <p>Keep this page open until the result is confirmed.</p>
     </section>
   {:else if viewState === "success"}
     <section class="review-status" aria-live="polite">
       <Icon icon="solar:confetti-bold-duotone" width="120px" height="120px" />
       <h1>Your review batch is saved!</h1>
       <p>{result?.items.length ?? 0} answers were saved.</p>
-      <p>
-        More cards may still be due. You can review another batch from home.
-      </p>
       <a class="review-action" href={resolve("/")}>Back home</a>
     </section>
   {:else if viewState === "authentication_required"}

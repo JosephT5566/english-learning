@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import SwipeCards from "$lib/components/SwipeCards.svelte";
 import type { DueCard, ReviewContext } from "$lib/api/contracts";
@@ -704,3 +704,126 @@ it.each(["fallback", "ready"] as const)(
     expect(fronts[0]).not.toHaveTextContent("AI-generated");
   },
 );
+
+const pageTurnMocks = vi.hoisted(() => ({
+  loadRasterizer: vi.fn(),
+  loadRenderer: vi.fn(),
+  snapshotFace: vi.fn(),
+  playPageTurn: vi.fn(),
+}));
+
+vi.mock("$lib/review/rasterize", () => {
+  pageTurnMocks.loadRasterizer();
+  return { snapshotFace: pageTurnMocks.snapshotFace };
+});
+
+vi.mock("$lib/review/page-curl", () => {
+  pageTurnMocks.loadRenderer();
+  return { playPageTurn: pageTurnMocks.playPageTurn };
+});
+
+describe("SwipeCards page turn", () => {
+  function setup({ pageTurn = true, reduced = false, webgl = true } = {}) {
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: reduced }));
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => (webgl ? Object.create(null) : null),
+    );
+    const { container, unmount } = render(SwipeCards, {
+      props: { wordList: [toOwnedStudyCard(card)], pageTurn },
+    });
+    return {
+      container,
+      unmount,
+      front: container.querySelector(".card-front"),
+      cardEl: screen.getByRole("group", {
+        name: "Question card for resilient",
+      }),
+      revealButton: screen.getByRole("button", { name: "Reveal meaning" }),
+    };
+  }
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.resetAllMocks();
+    pageTurnMocks.snapshotFace.mockResolvedValue(
+      document.createElement("canvas"),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["reduced motion", { reduced: true }, "instant"],
+    ["WebGL unavailable", { webgl: false }, "instant"],
+    ["guest review", { pageTurn: false }, "css"],
+  ] as const)(
+    "reveals without animation modules for %s",
+    async (_, options, method) => {
+      const { cardEl, revealButton } = setup(options);
+      await fireEvent.click(revealButton);
+      expect(screen.getByRole("button", { name: "Knew it" })).toBeEnabled();
+      expect(cardEl).toHaveAttribute("data-reveal", method);
+      expect(pageTurnMocks.loadRasterizer).not.toHaveBeenCalled();
+      expect(pageTurnMocks.loadRenderer).not.toHaveBeenCalled();
+    },
+  );
+
+  it("locks ratings and ignores repeat reveal until the page turn finishes", async () => {
+    let finish = () => {};
+    const promise = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    pageTurnMocks.playPageTurn.mockReturnValue(promise);
+    const { cardEl, front, revealButton } = setup();
+    const firstReveal = fireEvent.click(revealButton);
+    await fireEvent.click(revealButton);
+    await fireEvent.keyDown(cardEl, { key: "Enter" });
+    await fireEvent.keyDown(cardEl, { key: " " });
+    await firstReveal;
+    await waitFor(() =>
+      expect(pageTurnMocks.playPageTurn).toHaveBeenCalledOnce(),
+    );
+    expect(pageTurnMocks.snapshotFace).toHaveBeenCalledExactlyOnceWith(front);
+    expect(pageTurnMocks.snapshotFace).toHaveBeenCalledBefore(
+      pageTurnMocks.playPageTurn,
+    );
+    expect(cardEl).toHaveAttribute("data-turning", "true");
+    expect(cardEl).toHaveClass("is-back");
+    expect(cardEl.querySelector("canvas")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(revealButton).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Knew it" }),
+    ).not.toBeInTheDocument();
+
+    finish();
+    expect(
+      await screen.findByRole("button", { name: "Knew it" }),
+    ).toBeEnabled();
+    expect(cardEl).toHaveAttribute("data-reveal", "page-turn");
+    expect(cardEl).not.toHaveAttribute("data-turning");
+    expect(cardEl.querySelector("canvas")).toBeNull();
+    expect(cardEl).toHaveFocus();
+  });
+
+  it.each(["snapshotFace", "playPageTurn"] as const)(
+    "reveals instantly when %s rejects",
+    async (step) => {
+      pageTurnMocks[step].mockRejectedValue(new Error("Animation failed"));
+      const { cardEl, revealButton } = setup();
+      await fireEvent.click(revealButton);
+      expect(
+        await screen.findByRole("button", { name: "Knew it" }),
+      ).toBeEnabled();
+      expect(pageTurnMocks[step]).toHaveBeenCalledOnce();
+      expect(cardEl).toHaveAttribute("data-reveal", "instant");
+      expect(cardEl).not.toHaveAttribute("data-turning");
+      expect(cardEl.querySelector("canvas")).toBeNull();
+    },
+  );
+});

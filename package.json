@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "check:bundle": "node scripts/check-review-bundle.mjs",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "api:schema": "uv run --project apps/api python apps/api/scripts/export_openapi.py",
     "api:generate": "npm run api:schema && openapi-typescript apps/api/openapi.json -o src/lib/api/generated.ts",

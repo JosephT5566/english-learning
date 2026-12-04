@@ -10,7 +10,7 @@
 	import _clamp from 'lodash/clamp';
 	import Icon from '@iconify/svelte';
 	import classNames from 'classnames';
-	import { tick } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import Modal from '$lib/components/Modal.svelte';
 
@@ -26,7 +26,6 @@
 		contextual = false,
 		contexts = {},
 		contextState = 'fallback',
-		// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Reserved for the paper-turn reveal.
 		pageTurn = false,
 	}: {
 		wordList?: readonly StudyCard[];
@@ -73,6 +72,8 @@
 	// UI state（runes）
 	let swipeX = $state(0);
 	let isTopCardBack = $state(false);
+	let turning = $state(false);
+	let turnController: AbortController | undefined;
 	let isClickAndSwiping = $state(false);
 	let currentWordIndex = $state(0);
 	let currentWord = $derived(wordList[currentWordIndex] ?? null);
@@ -184,20 +185,82 @@
 		timers.add(timer);
 	}
 
+	function revealCanvas(): HTMLCanvasElement | null {
+		const canvas = document.createElement('canvas');
+		try {
+			return canvas.getContext('webgl2', { antialias: true, alpha: true }) ? canvas : null;
+		} catch {
+			return null;
+		}
+	}
+
+	onDestroy(() => turnController?.abort());
+
 	async function reveal(el = topCardEl()) {
 		const s = el ? scratch.get(el) : undefined;
-		if (!el || !s || s.isBack || el !== topCardEl() || isClickAndSwiping) return;
+		if (!el || !s || s.isBack || el !== topCardEl() || isClickAndSwiping || turning) return;
 
-		if (contextual && currentWord && !hasFlipped(currentWord.id)) {
-			revealed.set(currentWord.id, cardContext(currentWord.id));
+		const word = currentWord;
+		if (contextual && word && !hasFlipped(word.id)) {
+			revealed.set(word.id, cardContext(word.id));
 		}
-		el.dataset.reveal = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-			? 'instant'
-			: 'css';
+
+		const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+		let method = reduced || pageTurn ? 'instant' : 'css';
+		const canvas = pageTurn && !reduced ? revealCanvas() : null;
+		if (canvas) {
+			const controller = new AbortController();
+			const { signal } = controller;
+			turnController = controller;
+			turning = true;
+			el.dataset.turning = 'true';
+
+			function checkActiveCard() {
+				signal.throwIfAborted();
+				if (el !== topCardEl() || word?.id !== currentWord?.id) {
+					throw new Error('The review card changed during reveal');
+				}
+			}
+
+			try {
+				const [{ snapshotFace }, { playPageTurn }] = await Promise.all([
+					import('$lib/review/rasterize'),
+					import('$lib/review/page-curl'),
+				]);
+				checkActiveCard();
+				const front = el.querySelector<HTMLElement>('.card-front');
+				if (!front) throw new Error('Missing review card front');
+				const snapshot = await snapshotFace(front);
+				checkActiveCard();
+
+				el.classList.add('is-back');
+				canvas.className = 'page-turn-canvas';
+				canvas.setAttribute('aria-hidden', 'true');
+				el.append(canvas);
+				await playPageTurn(canvas, snapshot, {
+					width: el.clientWidth,
+					height: el.clientHeight,
+					signal,
+				});
+				checkActiveCard();
+				method = 'page-turn';
+			} catch {
+				method = 'instant';
+			} finally {
+				canvas.remove();
+				delete el.dataset.turning;
+				turnController = undefined;
+				turning = false;
+			}
+			if (signal.aborted) return;
+		}
+
+		el.dataset.reveal = method;
 		s.isBack = true;
 		el.classList.add('is-back');
+		if (el !== topCardEl() || word?.id !== currentWord?.id) return;
 		isTopCardBack = true;
-		announcement = `Answer revealed for ${currentWord?.term ?? 'this card'}. Choose how well you remembered it.`;
+		announcement = `Answer revealed for ${word?.term ?? 'this card'}. Choose how well you remembered it.`;
 
 		await tick();
 		if (el === topCardEl()) el.focus();
@@ -805,7 +868,7 @@
 				<button
 					type="button"
 					id="reveal-meaning"
-					disabled={isClickAndSwiping}
+					disabled={isClickAndSwiping || turning}
 					onclick={() => void reveal()}
 				>
 					Reveal meaning
@@ -905,6 +968,21 @@
 	}
 	:global(.swipe--card.is-back) .card-inner {
 		transform: rotateY(180deg);
+	}
+
+	:global(.swipe--card[data-turning]) .card-inner,
+	:global(.swipe--card[data-reveal='instant']) .card-inner,
+	:global(.swipe--card[data-reveal='page-turn']) .card-inner {
+		transition: none;
+	}
+
+	.swipe--card > :global(.page-turn-canvas) {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		z-index: 1;
+		pointer-events: none;
 	}
 
 	.card-face {
