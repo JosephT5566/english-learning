@@ -8,7 +8,7 @@
   import { authSession, authNotice, signInOpen } from "$lib/stores/auth";
   import { pwaUpdate } from "$lib/pwa/register";
   import AccountMenu from "$lib/components/AccountMenu.svelte";
-  import GoogleSignIn from "$lib/components/GoogleSignIn.svelte";
+  import GoogleAuthButton from "$lib/components/GoogleAuthButton.svelte";
   import { Dialog } from "bits-ui";
   import { browser } from "$app/environment";
   import { isSignedIn } from "$lib/stores/auth";
@@ -163,7 +163,7 @@
       <Dialog.Description
         >Use Google to open your private decks and review history.</Dialog.Description
       >
-      <GoogleSignIn />
+      <GoogleAuthButton />
       <Dialog.Close class="account-dialog-close">Close</Dialog.Close>
     </Dialog.Content>
   </Dialog.Portal>

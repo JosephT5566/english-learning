@@ -2,36 +2,11 @@ import { seedSignedIn } from "./auth-fixture";
 import { expect, test } from "@playwright/test";
 
 let root = "";
-test.beforeEach(async ({ page, baseURL }) => {
+test.beforeEach(({ baseURL }) => {
   root = new URL(baseURL ?? "http://127.0.0.1:4173/").pathname.replace(
     /\/$/,
     "",
   );
-  await page.route("https://accounts.google.com/gsi/client", (route) =>
-    route.abort(),
-  );
-  await page.addInitScript(() => {
-    Object.defineProperty(window, "google", {
-      configurable: true,
-      value: {
-        accounts: {
-          id: {
-            initialize: () => {},
-            renderButton: (
-              container: HTMLElement,
-              options: { width: number },
-            ) => {
-              const button = document.createElement("button");
-              button.textContent = "Sign in with Google";
-              button.style.width = `${options.width}px`;
-              container.append(button);
-            },
-            disableAutoSelect: () => {},
-          },
-        },
-      },
-    });
-  });
 });
 
 for (const width of [320, 390, 1280]) {

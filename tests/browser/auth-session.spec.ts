@@ -3,7 +3,7 @@ import {
   apiOrigin,
   authHook,
   fixtureUserId,
-  installMockGis,
+  installMockGoogleRedirect,
   pendingKey,
   profileKey,
   refreshKey,
@@ -93,6 +93,11 @@ test("reload restores the app session by rotating refresh without persisting Goo
   page,
 }) => {
   const requests: string[] = [];
+  let googleRequests = 0;
+  await page.route("https://accounts.google.com/**", (route) => {
+    googleRequests++;
+    return route.abort();
+  });
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/v1/auth/refresh")
       requests.push(request.method());
@@ -111,6 +116,7 @@ test("reload restores the app session by rotating refresh without persisting Goo
   expect(after).toMatch(/^elr_/);
   expect(after).not.toBe(before);
   expect(requests.length).toBeGreaterThanOrEqual(2);
+  expect(googleRequests).toBe(0);
   const storage = await page.evaluate(() => ({ ...localStorage }));
   expect(Object.values(storage).some((value) => value.startsWith("ela_"))).toBe(
     false,
@@ -162,7 +168,7 @@ test("two tabs refreshing at once stay signed in with one rotating family", asyn
 test("expired session shows the amber recovery bar and disables private writes", async ({
   page,
 }) => {
-  await installMockGis(page);
+  await installMockGoogleRedirect(page);
   await createPendingThenExpire(page);
   await expect(strip(page)).toContainText("1 answers are saved here");
   await expect(
@@ -180,7 +186,7 @@ test("expired session shows the amber recovery bar and disables private writes",
 test("Continue as guest keeps exact pending answers and profile with a non-dismissible Sign in to send bar", async ({
   page,
 }) => {
-  await installMockGis(page);
+  await installMockGoogleRedirect(page);
   const saved = await createPendingThenExpire(page);
   await chooseGuest(page);
   expect(
@@ -214,7 +220,7 @@ test("Continue as guest keeps exact pending answers and profile with a non-dismi
 test("same internal user signing back in from guest sends the exact pending command once", async ({
   page,
 }) => {
-  await installMockGis(page);
+  await installMockGoogleRedirect(page);
   const saved = await createPendingThenExpire(page);
   await chooseGuest(page);
   const before = saved.commands.length;
@@ -233,7 +239,7 @@ test("same internal user signing back in from guest sends the exact pending comm
 test("different internal user clears pending answers and reports the removed count", async ({
   page,
 }) => {
-  await installMockGis(page, "other-account");
+  await installMockGoogleRedirect(page, "other-account");
   const saved = await createPendingThenExpire(page);
   await chooseGuest(page);
   const before = saved.commands.length;
@@ -276,7 +282,11 @@ test("sign-out in another tab keeps the current page and offers explicit guest p
 test("allowlist rejection displays the rejected email and keeps the guest choice explicit", async ({
   page,
 }) => {
-  await installMockGis(page, "success", "not-allowed@example.invalid");
+  await installMockGoogleRedirect(
+    page,
+    "success",
+    "not-allowed@example.invalid",
+  );
   await page.goto("./");
   await page
     .getByRole("button", { name: "Sign in with Google", exact: true })
@@ -294,7 +304,7 @@ test("allowlist rejection displays the rejected email and keeps the guest choice
 test("guest header has Sign in and menu-only time remaining; Leave guest practice preserves pending", async ({
   page,
 }) => {
-  await installMockGis(page);
+  await installMockGoogleRedirect(page);
   const saved = await createPendingThenExpire(page);
   await chooseGuest(page);
   await expect(
@@ -417,27 +427,23 @@ test("sign-out warns only when pending answers exist and reports their count", a
   ).not.toBeNull();
 });
 
-test("mock Google script loads and GIS button exchanges once without persisting the credential", async ({
+test("Google redirect returns home and exchanges once without persisting the credential", async ({
   page,
 }) => {
-  await installMockGis(page);
+  await installMockGoogleRedirect(page);
   const exchanges: string[] = [];
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/v1/auth/session")
       exchanges.push(request.postData() ?? "");
   });
   await page.goto("./");
-  await expect
-    .poll(() =>
-      page.evaluate(() => Reflect.get(window, "__mockGisScriptLoaded")),
-    )
-    .toBe(true);
   await page
     .getByRole("button", { name: "Sign in with Google", exact: true })
     .click();
   await expect(
     page.getByRole("button", { name: /Account menu for/ }),
   ).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("");
   expect(exchanges).toHaveLength(1);
   const credential = JSON.parse(exchanges[0]).credential;
   expect(
@@ -452,3 +458,37 @@ test("mock Google script loads and GIS button exchanges once without persisting 
     ),
   ).toBe(false);
 });
+
+for (const result of ["wrong-state", "cancelled"] as const) {
+  test(`Google callback handles ${result} and offers retry and guest practice`, async ({
+    page,
+  }) => {
+    let exchanges = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/v1/auth/session") exchanges++;
+    });
+    await installMockGoogleRedirect(
+      page,
+      "success",
+      "browser-test@example.com",
+      result,
+    );
+    await page.goto("./");
+    const signIn = page.getByRole("button", {
+      name: "Sign in with Google",
+      exact: true,
+    });
+    await signIn.click();
+    await expect(strip(page)).toContainText(
+      result === "cancelled"
+        ? "Sign-in was cancelled."
+        : "Sign-in did not finish.",
+    );
+    expect(new URL(page.url()).hash).toBe("");
+    expect(exchanges).toBe(0);
+    await expect(signIn).toBeEnabled();
+    await expect(
+      page.locator("main").getByRole("button", { name: "Continue as guest" }),
+    ).toBeEnabled();
+  });
+}

@@ -19,6 +19,7 @@ export function fixtureUserId(mode: string): number {
 export function googleCredential(
   mode = "success",
   email = "browser-test@example.com",
+  nonce?: string,
 ): string {
   const encode = (value: object) =>
     btoa(JSON.stringify(value))
@@ -30,6 +31,7 @@ export function googleCredential(
     aud: "browser-contract-test",
     sub: mode.startsWith("browser-test-") ? mode : `browser-test-${mode}`,
     email,
+    nonce,
     email_verified: true,
     exp: Math.floor(Date.now() / 1000) + 3600,
     name: "Browser Test",
@@ -131,43 +133,40 @@ export async function authHook(
   expect(response.status()).toBe(200);
 }
 
-export async function installMockGis(
+export async function installMockGoogleRedirect(
   page: Page,
   mode = "success",
   email = "browser-test@example.com",
+  result: "success" | "wrong-state" | "cancelled" = "success",
 ) {
-  await page.route("https://accounts.google.com/gsi/client", (route) =>
-    route.fulfill({
-      contentType: "application/javascript",
-      body: "window.__mockGisScriptLoaded = true;",
-    }),
-  );
-  const credential = googleCredential(mode, email);
-  await page.addInitScript(
-    ({ credential }) => {
-      let callback: ((response: { credential: string }) => void) | undefined;
-      Object.defineProperty(window, "google", {
-        configurable: true,
-        value: {
-          accounts: {
-            id: {
-              initialize(options: { callback: typeof callback }) {
-                callback = options.callback;
-              },
-              renderButton(container: HTMLElement) {
-                const button = document.createElement("button");
-                button.textContent = "Sign in with Google";
-                button.onclick = () => callback?.({ credential });
-                container.append(button);
-              },
-              disableAutoSelect() {},
-            },
-          },
-        },
-      });
-    },
-    { credential },
-  );
+  return page.route("https://accounts.google.com/**", async (route) => {
+    const authorize = new URL(route.request().url());
+    if (
+      authorize.pathname !== "/o/oauth2/v2/auth" ||
+      !route.request().isNavigationRequest()
+    ) {
+      await route.abort();
+      return;
+    }
+    const params = authorize.searchParams;
+    const callback = new URL(params.get("redirect_uri") ?? "");
+    expect(callback.href).toBe(new URL("./", page.url()).href);
+    expect(params.get("client_id")).toBe("browser-contract-test");
+    expect(params.get("response_type")).toBe("id_token");
+    expect(params.get("scope")).toBe("openid email profile");
+    expect(params.get("prompt")).toBe("select_account");
+    const state = params.get("state") ?? "";
+    const nonce = params.get("nonce") ?? "";
+    expect(state).toMatch(/^[a-f0-9]{64}$/);
+    expect(nonce).toMatch(/^[a-f0-9]{64}$/);
+    const fragment = new URLSearchParams({
+      state: result === "wrong-state" ? state + "-wrong" : state,
+    });
+    if (result === "cancelled") fragment.set("error", "access_denied");
+    else fragment.set("id_token", googleCredential(mode, email, nonce));
+    callback.hash = fragment.toString();
+    await route.fulfill({ status: 302, headers: { location: callback.href } });
+  });
 }
 
 export async function signInFromDialog(page: Page) {

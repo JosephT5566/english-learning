@@ -26,7 +26,7 @@ describe("PWA cache boundaries", () => {
       "/study/service-worker.js",
       "/study/robots.txt",
       "/study/.nojekyll",
-      "https://accounts.google.com/a",
+      "https://accounts.google.com/o/oauth2/v2/auth",
       "https://fonts.googleapis.com/a",
     ])
       expect(accepts(path)).toBe(false);

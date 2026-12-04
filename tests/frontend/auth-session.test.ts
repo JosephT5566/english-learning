@@ -29,27 +29,17 @@ function seed() {
   localStorage.setItem("el_auth_refresh_v1", "elr_seed");
   localStorage.setItem("el_auth_profile_v1", JSON.stringify(profile));
 }
-function googleSignIn() {
-  let callback: (value: {
-    credential: string;
-  }) => Promise<void> = async () => {};
-  Object.defineProperty(window, "google", {
-    configurable: true,
-    value: {
-      accounts: {
-        id: {
-          initialize: vi.fn((options) => {
-            callback = options.callback;
-          }),
-        },
-      },
-    },
-  });
-  auth.initGsiOnce();
-  return (email: string) =>
-    callback({
-      credential: `e30.${btoa(JSON.stringify({ email }))}.synthetic`,
-    });
+function googleSignIn(email: string) {
+  const state = "test-state";
+  const nonce = "test-nonce";
+  const credential = `e30.${btoa(JSON.stringify({ email, nonce })).replace(/=+$/, "")}.synthetic`;
+  sessionStorage.setItem("el_google_oidc_v1", JSON.stringify({ state, nonce }));
+  history.replaceState(
+    null,
+    "",
+    `/?keep=1#state=${state}&id_token=${credential}`,
+  );
+  return auth.handleGoogleCallback();
 }
 const payload = {
   items: [
@@ -66,6 +56,7 @@ beforeEach(async () => {
   publicConfig.PUBLIC_EMAIL_WHITE_LIST = profile.email;
   localStorage.clear();
   sessionStorage.clear();
+  history.replaceState(null, "", "/");
   stores = await import("$lib/stores/auth");
   pending = await import("$lib/review/pending");
   auth = await import("$lib/auth");
@@ -85,15 +76,12 @@ describe("app-issued browser session", () => {
     pending.savePendingSubmission(command);
     const raw = localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY);
     vi.mocked(fetch).mockClear();
-    const error = vi.fn();
-    const stop = auth.onSignInError(error);
-    await googleSignIn()("rejected@example.test");
+    await googleSignIn("rejected@example.test");
     expect(fetch).not.toHaveBeenCalled();
     expect(get(stores.authNotice)).toEqual({
       kind: "error",
       email: "rejected@example.test",
     });
-    expect(error).toHaveBeenCalledOnce();
     expect(auth.getTokenIfValid()).toBe("ela_one");
     expect(localStorage.getItem("el_auth_refresh_v1")).toBe("elr_one");
     expect(localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY)).toBe(raw);
@@ -102,7 +90,6 @@ describe("app-issued browser session", () => {
     expect(auth.getTokenIfValid()).toBeNull();
     expect(localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY)).toBe(raw);
     expect(fetch).not.toHaveBeenCalled();
-    stop();
   });
   it.each([
     ["learner@example.test", "learner@example.test"],
@@ -112,7 +99,7 @@ describe("app-issued browser session", () => {
     "browser allowlist %j permits %j before authoritative exchange",
     async (allowlist, email) => {
       publicConfig.PUBLIC_EMAIL_WHITE_LIST = allowlist;
-      await googleSignIn()(email);
+      await googleSignIn(email);
       expect(fetch).toHaveBeenCalledOnce();
       expect(fetch).toHaveBeenCalledWith(
         "https://api.example.test/v1/auth/session",
@@ -136,7 +123,7 @@ describe("app-issued browser session", () => {
     async (allowlist, email) => {
       publicConfig.PUBLIC_EMAIL_WHITE_LIST = allowlist;
       await auth.initializeSession();
-      await googleSignIn()(email);
+      await googleSignIn(email);
       expect(fetch).not.toHaveBeenCalled();
       expect(get(stores.authSession).kind).toBe("signed-out");
       expect(get(stores.authNotice)).toEqual({ kind: "error", email });
@@ -147,7 +134,7 @@ describe("app-issued browser session", () => {
     vi.mocked(fetch).mockResolvedValue(
       response({ error: { code: "account_not_allowed" } }, 403),
     );
-    await googleSignIn()(profile.email);
+    await googleSignIn(profile.email);
     expect(fetch).toHaveBeenCalledOnce();
     expect(get(stores.authNotice)).toEqual({
       kind: "error",
@@ -158,20 +145,27 @@ describe("app-issued browser session", () => {
     expect(auth.enterGuestSession()).toEqual({ ok: true });
     expect(get(stores.authSession).kind).toBe("guest");
   });
-  it("exchanges GIS credentials once and stores only refresh and display profile", async () => {
-    let callback: (value: {
-      credential: string;
-    }) => Promise<void> = async () => {};
-    const initialize = vi.fn((options) => {
-      callback = options.callback;
+  it("consumes the callback before exchange and stores only refresh and display profile", async () => {
+    const credential = `e30.${btoa(JSON.stringify({ email: profile.email, nonce: "test-nonce" })).replace(/=+$/, "")}.synthetic`;
+    const beforeExchange = vi.fn(() => ({
+      hash: location.hash,
+      search: location.search,
+      attempt: sessionStorage.getItem("el_google_oidc_v1"),
+      notice: get(stores.authNotice),
+    }));
+    vi.mocked(fetch).mockImplementation(async () => {
+      beforeExchange();
+      return response(tokens());
     });
-    Object.defineProperty(window, "google", {
-      configurable: true,
-      value: { accounts: { id: { initialize } } },
+    await googleSignIn(profile.email);
+    await auth.handleGoogleCallback();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(beforeExchange).toHaveReturnedWith({
+      hash: "",
+      search: "?keep=1",
+      attempt: null,
+      notice: { kind: "signing-in" },
     });
-    auth.initGsiOnce();
-    const credential = `e30.${btoa(JSON.stringify({ email: profile.email }))}.synthetic`;
-    await callback({ credential });
     expect(fetch).toHaveBeenCalledWith(
       "https://api.example.test/v1/auth/session",
       expect.objectContaining({ body: JSON.stringify({ credential }) }),
@@ -337,11 +331,6 @@ describe("app-issued browser session", () => {
     await auth.initializeSession();
     const command = pending.createPendingSubmission(7, payload);
     pending.savePendingSubmission(command);
-    const disableAutoSelect = vi.fn();
-    Object.defineProperty(window, "google", {
-      configurable: true,
-      value: { accounts: { id: { disableAutoSelect } } },
-    });
     await auth.signOut();
     expect(fetch).toHaveBeenLastCalledWith(
       "https://api.example.test/v1/auth/logout",
@@ -352,7 +341,6 @@ describe("app-issued browser session", () => {
     expect(localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY)).toBe(
       JSON.stringify(command),
     );
-    expect(disableAutoSelect).toHaveBeenCalledOnce();
   });
   it("other-tab sign-out preserves the page identity and pending work", async () => {
     seed();

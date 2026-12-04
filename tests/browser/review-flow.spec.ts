@@ -2,7 +2,7 @@ import {
   fixtureUserId,
   signInAs,
   removeSessionInAnotherTab,
-  installMockGis,
+  installMockGoogleRedirect,
 } from "./auth-fixture";
 import { expect, test } from "@playwright/test";
 
@@ -421,13 +421,6 @@ test("changing internal user clears an uncertain command with its count without 
   await expect(page).toHaveURL(/\/review$/);
 });
 
-async function installGoogleSignIn(
-  page: import("@playwright/test").Page,
-  subject: string,
-) {
-  await installMockGis(page, subject);
-}
-
 async function signInFromMenu(page: import("@playwright/test").Page) {
   await page.getByRole("button", { name: /account menu/i }).click();
   await page.getByRole("menuitem", { name: "Sign in", exact: true }).click();
@@ -445,7 +438,7 @@ test("guest login replaces its batch with owned review and sends no guest answer
     /\/$/,
     "",
   );
-  await installGoogleSignIn(page, "browser-test-success");
+  await installMockGoogleRedirect(page);
   const writes: string[] = [];
   page.on("request", (request) => {
     if (
@@ -461,6 +454,9 @@ test("guest login replaces its batch with owned review and sends no guest answer
     .click();
   await expect(page).toHaveTitle("Guest review - English Learning");
   await signInFromMenu(page);
+  const review = page.getByRole("link", { name: "Start today’s review" });
+  await expect(review).toBeVisible();
+  await review.click();
   await expect(page).toHaveTitle("Daily English review");
   await expect(page.getByText("resilient", { exact: true })).toBeVisible();
   expect(writes).toEqual([]);
@@ -485,7 +481,7 @@ test("guest login replaces its batch with owned review and sends no guest answer
 test("private 401 retains exact pending bytes and retries after same-account login", async ({
   page,
 }) => {
-  await installGoogleSignIn(page, "browser-test-success");
+  await installMockGoogleRedirect(page);
   let first = true;
   const commands: { body: string | null; key: string | undefined }[] = [];
   await page.route("**/v1/reviews", async (route) => {
@@ -622,7 +618,6 @@ for (const mode of ["conflict", "validation"]) {
   test(`a retired ${mode} restores its original explanation after reauthentication`, async ({
     page,
   }) => {
-    await installGoogleSignIn(page, `browser-test-${mode}`);
     await page.goto(`/__test__/auth/${mode}`);
     await answerOneCard(page);
     const heading =
@@ -642,7 +637,8 @@ for (const mode of ["conflict", "validation"]) {
         localStorage.getItem("pending_review_submission_v2"),
       ),
     ).toBeNull();
-    await signInFromMenu(page);
+    // This outcome belongs to the mounted review and survives an in-place session change.
+    await signInAs(page, mode);
     await expect(page.getByRole("heading", { name: heading })).toBeVisible();
     await expect(page.getByText(explanation, { exact: true })).toBeVisible();
     await expect(

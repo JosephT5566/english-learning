@@ -13,7 +13,7 @@ import {
 } from "$lib/stores/auth";
 import { pendingReviewInfo } from "$lib/review/pending";
 import { pwaUpdate, reloadForUpdate } from "$lib/pwa/register";
-import { enterGuestSession, renderGoogleButton } from "$lib/auth";
+import { enterGuestSession } from "$lib/auth";
 import { goto } from "$app/navigation";
 import type { GuestSnapshot } from "$lib/api/contracts";
 import { getPublicReviewCards } from "$lib/api/public-review";
@@ -28,9 +28,7 @@ vi.mock("$lib/auth", () => ({
   getGuestTimeRemaining: () => 10000,
   leaveGuestSession: vi.fn(),
   signOut: vi.fn(),
-  initGsiOnce: vi.fn(),
-  renderGoogleButton: vi.fn(),
-  onSignInError: () => () => {},
+  beginGoogleSignIn: vi.fn(),
 }));
 vi.mock("$lib/pwa/register", async (original) => ({
   ...(await original<typeof import("$lib/pwa/register")>()),
@@ -133,7 +131,7 @@ it.each([0, 1, 3])(
       email: null,
       expiresAt: Date.now() + 10000,
     });
-    const { container } = render(HomePage);
+    render(HomePage);
     expect(
       screen.getByRole("heading", { name: "You're offline" }),
     ).toBeVisible();
@@ -152,8 +150,9 @@ it.each([0, 1, 3])(
         ),
       ).toBeVisible();
     else expect(screen.queryByText(/saved here/)).not.toBeInTheDocument();
-    expect(container.querySelector(".google-signin-container")).toBeNull();
-    expect(renderGoogleButton).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Sign in with Google" }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText(/Sign in to load/)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Continue as guest/ }),
