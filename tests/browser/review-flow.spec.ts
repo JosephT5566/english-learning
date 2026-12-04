@@ -8,8 +8,14 @@ import { expect, test } from "@playwright/test";
 
 async function answerOneCard(page: import("@playwright/test").Page) {
   const knewIt = page.getByRole("button", { name: "Knew it", exact: true });
-  await expect(knewIt).toBeDisabled();
-  await page.locator(".swipe--card").click();
+  const reveal = page.locator("#reveal-meaning");
+  await expect(reveal).toBeVisible();
+  await expect(knewIt).toHaveCount(0);
+  await reveal.click();
+  await expect(
+    page.locator('.swipe--card[aria-hidden="false"]'),
+  ).toHaveAttribute("data-reveal", /.+/);
+  await expect(knewIt).toBeVisible();
   await expect(knewIt).toBeEnabled();
   await knewIt.click();
   await page
@@ -48,17 +54,16 @@ for (const width of [1280, 390]) {
       await expect(active.locator(".card-front strong")).toHaveText(
         "resilient",
       );
-      await expect(async () => {
-        await active.press("Enter");
-        await expect(active).toHaveAttribute("aria-expanded", "true", {
-          timeout: 100,
-        });
-      }).toPass({ intervals: [200], timeout: 3000 });
+      const answer = page.getByRole("button", { name: "Knew it", exact: true });
+      await expect(page.locator("#reveal-meaning")).toBeEnabled();
+      await expect(answer).toHaveCount(0);
+      await active.press("Enter");
+      await expect(active).toHaveAttribute("data-reveal", /.+/);
       await expect(active.locator(".card-back h2")).toHaveText("有復原力的");
       await expect(active.locator(".card-back header")).toContainText(
         "resilient",
       );
-      const answer = page.getByRole("button", { name: "Knew it", exact: true });
+      await expect(answer).toBeVisible();
       await expect(answer).toBeEnabled();
       await answer.click();
     }
@@ -71,7 +76,7 @@ for (const width of [1280, 390]) {
     await expect(
       page.getByText("10 answers were saved.", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByText(/More cards may still be due/)).toBeVisible();
+    await expect(page.getByText(/More cards may still be due/)).toHaveCount(0);
     await page.screenshot({
       path: testInfo.outputPath(`activity-saved-${width}.png`),
       fullPage: true,
@@ -338,8 +343,14 @@ test("other-tab sign-out preserves private review and offers an explicit guest c
   });
   await page.goto("/__test__/auth/retryable");
   await expect(page.getByText("resilient", { exact: true })).toBeVisible();
-  await page.locator(".swipe--card").click();
-  await page.getByRole("button", { name: "Knew it", exact: true }).click();
+  const answer = page.getByRole("button", { name: "Knew it", exact: true });
+  await expect(answer).toHaveCount(0);
+  await page.locator("#reveal-meaning").click();
+  await expect(
+    page.locator('.swipe--card[aria-hidden="false"]'),
+  ).toHaveAttribute("data-reveal", /.+/);
+  await expect(answer).toBeVisible();
+  await answer.click();
   const pending = await page.evaluate(() =>
     localStorage.getItem("pending_review_submission_v2"),
   );
@@ -696,9 +707,9 @@ test("a delayed private 401 after explicit sign-out cannot remove the new guest 
   const activeCard = page.locator('.swipe--card[aria-hidden="false"]');
   await expect(
     page.getByRole("button", { name: "Knew it", exact: true }),
-  ).toBeDisabled();
-  await activeCard.click();
-  await expect(activeCard).toHaveAttribute("aria-expanded", "true");
+  ).toHaveCount(0);
+  await page.locator("#reveal-meaning").click();
+  await expect(activeCard).toHaveAttribute("data-reveal", "css");
   const staleResponse = page.waitForResponse(
     (response) =>
       response.url().includes("/v1/reviews/due") && response.status() === 401,
@@ -708,7 +719,7 @@ test("a delayed private 401 after explicit sign-out cannot remove the new guest 
   await page.waitForTimeout(250);
   await expect(page).toHaveTitle("Guest review - English Learning");
   await expect(page).toHaveURL(`${root}/review`);
-  await expect(activeCard).toHaveAttribute("aria-expanded", "true");
+  await expect(activeCard).toHaveAttribute("data-reveal", "css");
   expect(publicReads).toBe(1);
   expect(
     await page.evaluate(() => sessionStorage.getItem("learning_guest_session")),

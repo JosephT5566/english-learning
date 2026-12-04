@@ -1245,3 +1245,10 @@ press Enter or Space on the focused card. Only the answer face enables ratings. 
 scroll and allow text selection. A swipe starts after clear horizontal motion with a collapsed
 selection. The stack fills the available height and retains its 400px width cap. Reduced motion
 swaps faces immediately.
+
+Owned review loads Three.js and html-to-image on demand for the paper turn after checking
+motion preference and WebGL. Guest review uses CSS when motion is allowed.
+Run `npm run check:bundle` after building to verify both libraries stay outside the
+static entry imports and the Three.js chunk stays within 200 KiB gzip. The existing
+service worker precaches the build asset list, so a cold install can fetch the animation
+chunks independently of the review path.

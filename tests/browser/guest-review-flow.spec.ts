@@ -77,14 +77,13 @@ async function enterGuest(page: Page) {
 async function answerBatch(page: Page) {
   for (let i = 0; i < 2; i++) {
     const answer = page.getByRole("button", { name: "Knew it", exact: true });
-    await expect(answer).toBeDisabled();
+    const reveal = page.locator("#reveal-meaning");
+    await expect(reveal).toBeVisible();
+    await expect(answer).toHaveCount(0);
+    await reveal.click();
     const active = page.locator('.swipe--card[aria-hidden="false"]');
-    await expect(async () => {
-      await active.press("Enter");
-      await expect(active).toHaveAttribute("aria-expanded", "true", {
-        timeout: 100,
-      });
-    }).toPass({ intervals: [200], timeout: 3000 });
+    await expect(active).toHaveAttribute("data-reveal", "css");
+    await expect(answer).toBeVisible();
     await expect(answer).toBeEnabled();
     await answer.click();
   }
@@ -134,8 +133,11 @@ for (const width of [1280, 390]) {
     await page.waitForTimeout(1100);
     expect(requests).toHaveLength(0);
     await page.getByRole("button", { name: "Practice again" }).dblclick();
+    // The second click can land on Reveal, which now sits where Practice again was.
     await expect(
-      page.getByRole("button", { name: "Knew it", exact: true }),
+      page
+        .locator("#reveal-meaning")
+        .or(page.getByRole("button", { name: "Knew it", exact: true })),
     ).toBeVisible();
     expect(requests).toHaveLength(0);
     expect(downloads).toHaveLength(1);
@@ -290,8 +292,14 @@ test("a later authenticated submission contains only its newly answered owned ca
   await signInAs(page, "success");
   await page.goto(`${root}/review`);
   await expect(page.getByText("resilient", { exact: true })).toBeVisible();
-  await page.locator(".swipe--card").click();
-  await page.getByRole("button", { name: "Forgot", exact: true }).click();
+  const answer = page.getByRole("button", { name: "Forgot", exact: true });
+  await expect(answer).toHaveCount(0);
+  await page.locator("#reveal-meaning").click();
+  await expect(
+    page.locator('.swipe--card[aria-hidden="false"]'),
+  ).toHaveAttribute("data-reveal", /.+/);
+  await expect(answer).toBeVisible();
+  await answer.click();
   const submitted = page.waitForRequest(
     (request) =>
       request.method() === "POST" &&
@@ -323,9 +331,10 @@ test("explicit guest choice survives reload, but is isolated from a fresh tab", 
   await enterGuest(page);
   await answerBatch(page);
   await page.reload();
+  await expect(page.locator("#reveal-meaning")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Knew it", exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Practice again" }),
   ).toHaveCount(0);
@@ -352,9 +361,10 @@ test("corrupted stored credentials do not block explicit guest choice", async ({
   });
   await enterGuest(page);
   await expect(page).toHaveTitle("Guest review - English Learning");
+  await expect(page.locator("#reveal-meaning")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Knew it", exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   expect(
     await page.evaluate(
       () =>
@@ -380,9 +390,7 @@ for (const width of [1280, 390]) {
     );
     await answerBatch(page);
     await page.getByRole("button", { name: "Practice again" }).click();
-    await expect(
-      page.getByRole("button", { name: "Knew it", exact: true }),
-    ).toBeVisible();
+    await expect(page.locator("#reveal-meaning")).toBeVisible();
     await page.clock.setSystemTime(Number(deadline) - 60_000);
     await page.reload();
     await expect(
@@ -393,9 +401,7 @@ for (const width of [1280, 390]) {
         sessionStorage.getItem("learning_guest_session"),
       ),
     ).toBe(deadline);
-    await expect(
-      page.getByRole("button", { name: "Knew it", exact: true }),
-    ).toBeVisible();
+    await expect(page.locator("#reveal-meaning")).toBeVisible();
     const count = requests.length;
     await page.clock.setSystemTime(Number(deadline));
     await page.clock.runFor(1000);
