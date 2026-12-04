@@ -40,7 +40,7 @@ router = APIRouter(prefix="/v1/reviews")
 logger = logging.getLogger(__name__)
 # Below Cloud Run's 30 s request timeout (deploy-api-candidate.yml:216).
 POST_DEADLINE_SECONDS = 25
-PROMPT_VERSION = "dialogue-v1"
+PROMPT_VERSION = "dialogue-v2"
 PENDING_VERSION = f"{PROMPT_VERSION}:pending"
 # Allow ample time beyond the maximum 120-second provider timeout before reclaiming.
 CLAIM_TTL = timedelta(minutes=10)
@@ -118,7 +118,6 @@ class ProviderItem(TypedDict):
     turns: NotRequired[list[Turn]]
     sentences: NotRequired[list[str]]
     target_spans: list[ProviderSpan]
-    translation: str
 
 
 class ProviderBatch(TypedDict):
@@ -132,7 +131,7 @@ Use the exact English term at least once. Choose dialogue for natural conversati
 or sentences for written or abstract usage (1-4 complete original sentences with terminal punctuation).
 Never quote or paraphrase actual film or TV lines, lyrics or famous quotations, or claim attribution.
 Use at most 20 characters per speaker, 240 per line, 1000 total English characters per card.
-Aim for 2-3 short lines of English per card and a concise Taiwan Traditional Chinese translation (at most 1000 characters).
+Aim for 2-3 short lines of English per card.
 For dialogue include only turns and turn_index; for sentences include only sentences and sentence_index.
 Include target_spans with zero-based line indices and half-open Unicode code point offsets start and end for the term."""
 

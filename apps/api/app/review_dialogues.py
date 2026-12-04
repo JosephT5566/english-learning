@@ -38,12 +38,10 @@ _UNSAFE = re.compile(
 )
 
 
-def _check_text(value: str, *, multiline: bool = False) -> str:
+def _check_text(value: str) -> str:
     if not value.strip() or _UNSAFE.search(value):
         raise ValueError("blank or unsafe text")
     for char in value:
-        if multiline and char == "\n":
-            continue
         if unicodedata.category(char) in {"Cc", "Cf", "Cs"}:
             raise ValueError("control character")
     return value
@@ -63,22 +61,7 @@ def _sentence(value: str) -> str:
     return value
 
 
-def _translation(value: str) -> str:
-    _check_text(value, multiline=True)
-    if not any(
-        unicodedata.name(c, "").startswith(
-            ("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH")
-        )
-        for c in value
-    ):
-        raise ValueError("translation requires Han characters")
-    return value
-
-
 English = Annotated[str, Field(min_length=1, max_length=240), AfterValidator(_english)]
-Translation = Annotated[
-    str, Field(min_length=1, max_length=1000), AfterValidator(_translation)
-]
 
 
 class Turn(_Model):
@@ -109,7 +92,6 @@ class SentenceSpan(_Span):
 class DialogueContent(_Model):
     turns: Annotated[list[Turn], Field(min_length=2, max_length=4)]
     target_spans: Annotated[list[TurnSpan], Field(min_length=1)]
-    translation: Translation
 
     @model_validator(mode="after")
     def check_content(self) -> Self:
@@ -127,7 +109,6 @@ class SentencesContent(_Model):
         Field(min_length=1, max_length=4),
     ]
     target_spans: Annotated[list[SentenceSpan], Field(min_length=1)]
-    translation: Translation
 
     @model_validator(mode="after")
     def check_content(self) -> Self:
@@ -246,6 +227,7 @@ def validate_batch(
             continue
         if results.get(card_id) != "missing_item":
             continue
+        entry.pop("translation", None)
         try:
             item = _ITEM.validate_python({**entry, "card_id": card_id})
         except ValidationError:
