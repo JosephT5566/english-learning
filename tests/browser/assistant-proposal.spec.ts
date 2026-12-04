@@ -298,7 +298,7 @@ test("reload restores only unfinished commit, waits for Retry and replays unchan
   ).toBeVisible();
   await expect(
     page.getByText("Refreshing the page clears this conversation."),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(
     page.getByText("Make travel drafts", { exact: true }),
   ).toHaveCount(0);

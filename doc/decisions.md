@@ -1252,3 +1252,8 @@ Run `npm run check:bundle` after building to verify both libraries stay outside 
 static entry imports and the Three.js chunk stays within 200 KiB gzip. The existing
 service worker precaches the build asset list, so a cold install can fetch the animation
 chunks independently of the review path.
+
+## 2026-12-04: Remove visible helper text across the app (#129, PR 2)
+
+Removed explanatory copy from pages and forms. The assistant composer and JSON
+validation retain screen-reader descriptions, and review guidance remains screen-reader only.

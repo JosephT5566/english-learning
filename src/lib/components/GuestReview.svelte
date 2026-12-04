@@ -98,7 +98,6 @@
   {:else if session.kind === "empty"}
     <div class="py-10 text-center">
       <h2 class="text-xl font-bold">No public cards available</h2>
-      <p class="mt-3">Come back when a collection is available.</p>
     </div>
   {:else}
     {#key session.batch}

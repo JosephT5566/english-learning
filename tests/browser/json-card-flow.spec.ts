@@ -250,14 +250,17 @@ test("JSON field validates locally after paste and recovers after correction wit
   ).toBeDisabled();
   expect(validationCalls).toHaveLength(0);
   await input.fill('{"cards":[{"term":"learn","meaning":"學習"}]}');
+  await expect(page.locator("#json-local-validation")).toHaveText(
+    "JSON format looks valid.",
+  );
+  await expect(
+    page.getByRole("button", { name: "Validate and preview" }),
+  ).toBeEnabled();
   await expect(
     page.getByText(
       "JSON format looks valid. Preview to check it with your deck.",
     ),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Validate and preview" }),
-  ).toBeEnabled();
+  ).toHaveCount(0);
   expect(validationCalls).toHaveLength(0);
   await page.getByRole("button", { name: "Validate and preview" }).click();
   await expect(page.getByText("learn", { exact: true })).toBeVisible();

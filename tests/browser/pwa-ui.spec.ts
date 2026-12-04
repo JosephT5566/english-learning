@@ -175,7 +175,7 @@ test("real offline launch shows the session card and online recovery silently re
       "Your session is kept on this device. Reconnect to open your decks and send answers.",
     ),
   ).toBeVisible();
-  await expect(page.getByText("We'll reconnect automatically.")).toBeVisible();
+  await expect(page.getByText("We'll reconnect automatically.")).toHaveCount(0);
   await expect(page.locator(".google-signin-container")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: /Continue as guest/ }),
