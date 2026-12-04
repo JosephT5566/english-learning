@@ -51,7 +51,6 @@ export function dialogueFor(card_id: string): ReviewContext {
     fallback: null,
     content: {
       sentences: ["A new scene."],
-      translation: "新場景。",
       target_spans: [],
     },
   };

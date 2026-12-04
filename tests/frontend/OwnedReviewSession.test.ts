@@ -122,7 +122,7 @@ function due(
     items: cards,
     next_cursor: null,
     dialogues: {
-      prompt_version: "dialogue-v1",
+      prompt_version: "dialogue-v2",
       code,
       items,
       deferred_card_ids: deferred,
@@ -141,19 +141,19 @@ function pendingPost() {
   );
   return {
     resolve: (items: unknown[]) =>
-      resolve({ items, code: null, prompt_version: "dialogue-v1" }),
+      resolve({ items, code: null, prompt_version: "dialogue-v2" }),
     reject: (e: unknown) => reject(e),
   };
 }
 it("opts in, renders accepted AI first and generates only deferred IDs", async () => {
-  const blank = dialogueFor(third.id);
+  const malformed = dialogueFor(third.id);
   due(
     null,
     [card.id],
     [
       dialogueFor(second.id),
       { ...dialogueFor(fourth.id), source: "generated" },
-      { ...blank, content: { ...blank.content, translation: "  " } },
+      { ...malformed, content: { ...malformed.content, sentences: ["  "] } },
     ],
     [card, second, third, fourth],
   );

@@ -1,12 +1,19 @@
 # Project Memory
 
-Last updated: 2026-11-19
+Last updated: 2026-12-04
 
 This file is the current product-state index. Training milestones, evidence limits, and the next
 training action belong in [`training/project-memory.md`](training/project-memory.md); detailed
 verification records belong in the linked issue artifacts. Implementation and test results take
 precedence over stale documentation. Deployment statements below summarize recorded evidence, not
 a fresh inspection of the live services.
+
+## Review dialogue content (#130, 2026-12-04)
+
+Owned English review uses AI-generated turns or sentences with target spans on the front
+when they are available. The `dialogue-v2` API omits generated translations. The review
+client accepts older payloads that carry a stray `translation` key and ignores that key
+on both faces. See [Review dialogues](architecture.md#review-dialogues).
 
 ## PWA v1 (#120, 2026-11-18)
 
@@ -375,8 +382,8 @@ and sanitized snapshot remain as evidence, but the wrapper requires deliberate e
 
 - `/` shows today's date, a welcome message, and either a Google sign-in button or a `Start` button.
 - `/review` loads up to 10 authenticated English due cards from FastAPI, shuffles them, and renders
-  `SwipeCards`. Owned cards prompt with the saved example when available and show its translation
-  below the meaning after flipping. Guest cards still prompt with the term.
+  `SwipeCards`. Owned cards can prompt with a generated scene, the saved example, or the term.
+  The contextual back shows the saved meaning and study details. Guest cards still prompt with the term.
 - `/decks?language=en|ja` lists the authenticated user's active or archived decks through one shared
   route and component boundary; missing language defaults to English.
 - `/decks/[deckId]` lists owned cards in one deck, and `/cards/[cardId]` shows the owned card detail.

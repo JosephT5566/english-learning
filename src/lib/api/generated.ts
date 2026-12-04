@@ -778,8 +778,6 @@ export interface components {
         DialogueContent: {
             /** Target Spans */
             target_spans: components["schemas"]["TurnSpan"][];
-            /** Translation */
-            translation: string;
             /** Turns */
             turns: components["schemas"]["Turn"][];
         };
@@ -1331,8 +1329,6 @@ export interface components {
             sentences: string[];
             /** Target Spans */
             target_spans: components["schemas"]["SentenceSpan"][];
-            /** Translation */
-            translation: string;
         };
         /** SessionCredential */
         SessionCredential: {

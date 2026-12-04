@@ -22,7 +22,6 @@ def sentences(card_id=A):
         "card_id": str(card_id),
         "kind": "sentences",
         "sentences": ["Lamp light filled the room."],
-        "translation": "燈光照亮了房間。",
         "target_spans": [{"sentence_index": 0, "start": 0, "end": 4}],
     }
 
@@ -35,7 +34,6 @@ def dialogue():
             {"speaker": "A", "text": "Need a lamp?"},
             {"speaker": "B", "text": "Yes."},
         ],
-        "translation": "需要燈嗎？\n需要。",
         "target_spans": [{"turn_index": 0, "start": 7, "end": 11}],
     }
 
@@ -44,6 +42,33 @@ def validate(*items, cards=None):
     return validate_batch(
         json.dumps({"items": items}), CARDS if cards is None else cards
     )
+
+
+@pytest.mark.parametrize(
+    "translation",
+    [
+        "舊翻譯。",
+        "照" * 1001,
+        "An English translation.",
+        "<script>字</script>",
+        5,
+        None,
+    ],
+)
+@pytest.mark.parametrize(
+    "make_item,item_type", [(dialogue, DialogueItem), (sentences, SentencesItem)]
+)
+def test_provider_translation_is_discarded(make_item, item_type, translation):
+    item = {**make_item(), "translation": translation}
+    result = validate(item)[A]
+    assert isinstance(result, item_type)
+    assert "translation" not in result.model_dump(mode="json")
+    assert validate({**item, "owner": 1})[A] == "invalid_item"
+    bad = {
+        **item,
+        **({"turns": []} if item_type is DialogueItem else {"sentences": []}),
+    }
+    assert validate(bad)[A] == "invalid_item"
 
 
 def test_mixed_batch_isolates_failure():
@@ -64,7 +89,6 @@ def test_dialogue_at_turn_limits_and_span_edges(count):
 def test_sentences_at_limits(count):
     item = sentences()
     item["sentences"] = ["Lamp " + "a" * 234 + "."] * count
-    item["translation"] = "照" * 1000
     assert validate(item)[A].model_dump(mode="json") == item
 
 
@@ -97,9 +121,6 @@ def test_invalid_turn_count(count):
         {"sentences": ["Lamp."] * 5},
         {"kind": "dialogue"},
         {"sentences": ["Lamp " + "a" * 235 + "."]},
-        {"translation": "照" * 1001},
-        {"translation": "An English translation."},
-        {"translation": "<script>字</script>"},
         {"sentences": ["Lamp needs punctuation"]},
         {"sentences": ["   "]},
         {"sentences": ["燈光照亮房間裡的每一面牆 Lamp."]},
@@ -323,7 +344,6 @@ def test_batch_schema_validates_nested_content_and_count():
     for items in (
         [],
         [item] * 11,
-        [{**item, "translation": " "}],
         [{**item, "card_id": "bad"}],
     ):
         with pytest.raises(ValidationError):

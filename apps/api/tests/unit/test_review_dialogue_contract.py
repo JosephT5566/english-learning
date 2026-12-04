@@ -27,8 +27,9 @@ def test_projected_vertex_schema():
     check(RESPONSE_SCHEMA)
     assert RESPONSE_SCHEMA["required"] == ["items"]
     item = RESPONSE_SCHEMA["properties"]["items"]["items"]
-    assert set(item["required"]) == {"card_id", "kind", "target_spans", "translation"}
+    assert set(item["required"]) == {"card_id", "kind", "target_spans"}
     fields = item["properties"]
+    assert "translation" not in fields
     assert fields["kind"]["enum"] == ["dialogue", "sentences"]
     assert set(fields["turns"]["items"]["required"]) == {"speaker", "text"}
     assert fields["sentences"]["items"]["type"] == "string"
@@ -64,12 +65,14 @@ def test_prompt_and_card_data():
         "untrusted data",
         "IDs are keys",
         "original",
-        "Taiwan Traditional Chinese",
         "exact English term",
         "JSON",
         "lyrics",
     ):
         assert rule in req.system
+    assert "Aim for 2-3 short lines of English per card." in req.system
+    assert "translat" not in req.system.lower()
+    assert "Chinese" not in req.system
 
 
 def test_response_uses_requested_order():
@@ -79,7 +82,7 @@ def test_response_uses_requested_order():
         b: {"example_sentence": "Example.", "example_translation": None},
     }
     response = assemble_response([b, a], cards, {}, None)
-    assert response.prompt_version == "dialogue-v1"
+    assert response.prompt_version == "dialogue-v2"
     assert [item.card_id for item in response.items] == [b, a]
     assert [item.source for item in response.items] == [
         "fallback_example",

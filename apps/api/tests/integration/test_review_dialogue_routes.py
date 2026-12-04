@@ -63,7 +63,6 @@ def sentence(card=CARD, term="serendipity"):
         "card_id": card,
         "kind": "sentences",
         "sentences": [f"I love {term}."],
-        "translation": "我喜歡。",
         "target_spans": [{"sentence_index": 0, "start": 7, "end": 7 + len(term)}],
     }
 
@@ -87,7 +86,6 @@ def test_batch_and_refetch(api_client, provider, migrated_database_engine):
             {"speaker": "A", "text": "How did you meet?"},
             {"speaker": "B", "text": "Pure serendipity."},
         ],
-        "translation": "你們怎麼認識的？純屬巧合。",
         "target_spans": [{"turn_index": 1, "start": 5, "end": 16}],
     }
     output(provider, {"card_id": CARD, "kind": "dialogue", **content})
@@ -100,6 +98,56 @@ def test_batch_and_refetch(api_client, provider, migrated_database_engine):
     assert post(api_client, CARD).json()["items"] == [{**generated, "source": "cached"}]
     assert len(provider.calls) == 1
     assert usage(migrated_database_engine) == [(NOW.date(), 1)]
+
+
+@pytest.mark.parametrize("method", ["post", "due_get"])
+def test_ignores_unexpired_dialogue_v1_cache(
+    api_client, provider, migrated_database_engine, method
+):
+    engine = migrated_database_engine
+    legacy_id = insert_cache_row(engine, CARD, prompt_version="dialogue-v1")
+    item = sentence()
+    content = {key: item[key] for key in ("sentences", "target_spans")}
+    legacy_payload = {
+        "kind": "sentences",
+        "content": {**content, "translation": "我喜歡。"},
+    }
+    with engine.begin() as conn:
+        conn.execute(
+            text("""
+                UPDATE review_dialogue_cache
+                SET payload = CAST(:payload AS jsonb), generated_at = :now,
+                    expires_at = :expires
+                WHERE id = :id
+            """),
+            {
+                "payload": json.dumps(legacy_payload),
+                "now": NOW,
+                "expires": NOW + timedelta(days=7),
+                "id": legacy_id,
+            },
+        )
+
+    output(provider, item)
+    if method == "post":
+        response = post(api_client, CARD)
+    else:
+        response = api_client.get(
+            "/v1/reviews/due",
+            headers=bearer(api_client, "fixture-token"),
+            params={"target_language": "en", "include_dialogues": True},
+        )
+    assert response.status_code == 200, response.text
+    batch = response.json()
+    if method == "due_get":
+        batch = batch["dialogues"]
+    assert batch["code"] is None
+    (generated,) = batch["items"]
+    assert generated["source"] == "generated"
+    assert generated["content"] == content
+    assert batch["prompt_version"] == "dialogue-v2"
+    assert len(provider.calls) == 1
+    assert cache_times(engine)[legacy_id] is None
 
 
 def test_withdrawal_removes_owner_cache_keeps_usage(
@@ -241,7 +289,7 @@ def test_cleanup_expiry_and_review_invalidation(
     api_client, provider, migrated_database_engine, monkeypatch
 ):
     engine = migrated_database_engine
-    expired = insert_cache_row(engine, CARD, prompt_version="dialogue-v1")
+    expired = insert_cache_row(engine, CARD, prompt_version="dialogue-v2")
     inactive = insert_cache_row(engine, JAPANESE_CARD_ID, invalidated_at=NOW)
     _, other = create_owned_card(engine)
     foreign = insert_cache_row(engine, other)
@@ -328,7 +376,7 @@ def test_consent_precedes_kill_switch_before_cache(
     api_client, provider, migrated_database_engine, setting
 ):
     engine = migrated_database_engine
-    old = insert_cache_row(engine, CARD, prompt_version="dialogue-v1")
+    old = insert_cache_row(engine, CARD, prompt_version="dialogue-v2")
     api_client.app.state.settings = api_client.app.state.settings.model_copy(
         update={setting: None}
     )
@@ -359,7 +407,7 @@ def test_withdrawal_during_generation(api_client, provider, migrated_database_en
         with migrated_database_engine.connect() as conn:
             assert conn.scalars(
                 text("SELECT prompt_version FROM review_dialogue_cache")
-            ).all() == ["dialogue-v1:pending"]
+            ).all() == ["dialogue-v2:pending"]
         assert (
             api_client.delete(
                 CONSENT, headers=bearer(api_client, "fixture-token")
@@ -570,7 +618,7 @@ def test_abandoned_claim_expires(
     api_client, provider, migrated_database_engine, monkeypatch
 ):
     engine = migrated_database_engine
-    claim = insert_cache_row(engine, CARD, prompt_version="dialogue-v1:pending")
+    claim = insert_cache_row(engine, CARD, prompt_version="dialogue-v2:pending")
     with engine.begin() as conn:
         conn.execute(
             text(

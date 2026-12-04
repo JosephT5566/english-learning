@@ -1540,12 +1540,6 @@
             "title": "Target Spans",
             "type": "array"
           },
-          "translation": {
-            "maxLength": 1000,
-            "minLength": 1,
-            "title": "Translation",
-            "type": "string"
-          },
           "turns": {
             "items": {
               "$ref": "#/components/schemas/Turn"
@@ -1558,8 +1552,7 @@
         },
         "required": [
           "turns",
-          "target_spans",
-          "translation"
+          "target_spans"
         ],
         "title": "DialogueContent",
         "type": "object"
@@ -3223,18 +3216,11 @@
             "minItems": 1,
             "title": "Target Spans",
             "type": "array"
-          },
-          "translation": {
-            "maxLength": 1000,
-            "minLength": 1,
-            "title": "Translation",
-            "type": "string"
           }
         },
         "required": [
           "sentences",
-          "target_spans",
-          "translation"
+          "target_spans"
         ],
         "title": "SentencesContent",
         "type": "object"

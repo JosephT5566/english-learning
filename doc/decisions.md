@@ -1216,3 +1216,24 @@ empty, so after grant the client requests up to ten still-unflipped cards withou
 After a consent-required POST, the same filter applies only to the original deferred IDs because
 synchronous fallbacks already consumed quota.
 Setting production `DUE_DIALOGUE_SYNC_COUNT=0` is a maintainer deployment step.
+
+## 2026-12-04: Drop generated translation from review dialogues (#130)
+
+Removed `translation` from the dialogue content models, validator requirements, provider
+schema, prompt, and generated API files. The validator discards a stray `translation`
+key from provider output before strict item validation. The review client accepts older
+payloads with that key and ignores it when rendering. The saved `example_translation`
+field is unchanged.
+
+`PROMPT_VERSION` is now `dialogue-v2`. Cache lookups skip even unexpired `dialogue-v1`
+rows, which expire and are cleaned up under the existing rules. This change needs no
+migration or bulk delete. Cards with a v1 cache become cache misses and may consume daily quota when v2
+generation runs.
+
+Rollout order: deploy the frontend first. An already-open older client still requires
+`content.translation` on generated or cached contexts, so it discards the due dialogues
+block and treats the POST response as invalid until it reloads. Ordinary due cards still
+load and review as before. Deploying the API first is therefore a
+temporary degradation, not a data risk.
+
+Refs #123.
