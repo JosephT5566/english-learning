@@ -70,6 +70,9 @@ function refreshToken(): string | null {
   const token = read(AUTH_REFRESH_STORAGE_KEY);
   return token?.startsWith("elr_") ? token : null;
 }
+export function hasRefreshToken(): boolean {
+  return refreshToken() !== null;
+}
 function isProfile(value: unknown): value is SessionProfile {
   if (
     typeof value !== "object" ||

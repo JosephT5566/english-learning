@@ -31,14 +31,23 @@ explicit token-preserving public practice, and a dated guest caption only offlin
 passive during review; reconnection silently removes the offline card. Targeted component tests
 cover these cues; browser specs are written for operator execution. Prior phase handoffs record
 targeted Vitest/check and root/subpath build passes; browser
-specs and real-origin install/GIS/offline checks remain unrun. See
+specs and real-origin install/OIDC/offline checks remain unrun. See
 [architecture](architecture.md#pwa-v1-shell-and-offline-session-flow-120-part-1),
 [development/release](development.md#pwa-v1-development-and-release-120) and
 [e2e follow-ups](e2e-todo.md). Roll forward with `PWA_ENABLED=false` rather than a worker-less rollback.
 
+## Branded startup and Google redirect (#138, 2026-12-04)
+
+The prerendered shell displays the app icon and startup status during session restoration
+or a Google OIDC callback. The first layout load waits up to 10 seconds. A pending refresh
+with a stored token opens the offline card and can recover through the existing refresh
+flow. Signed-out users can continue as guests or use the shared Google redirect button.
+The callback checks state and nonce before exchanging the ID token. Installed iPhone PWA
+return and the transition from the iOS splash still require device verification.
+
 ## App-issued header sessions and explicit guest recovery (#45, 2026-11-17)
 
-Google Identity Services now posts its credential only to `/v1/auth/session`; Google ID tokens
+The browser submits Google's ID token only to `/v1/auth/session`; Google ID tokens
 are rejected as product bearers and never persisted. App access (`ela_`) stays in module memory.
 Rotating refresh (`elr_`) uses `el_auth_refresh_v1`; non-secret id/email/name/picture display cache
 uses `el_auth_profile_v1`. First load removes `gid_id_token`/`gid_exp` and shows Session ended
@@ -409,7 +418,7 @@ and sanitized snapshot remain as evidence, but the wrapper requires deliberate e
 ## Important Behavior To Preserve
 
 - Use `$app/paths.resolve()` for route navigation so GitHub Pages base paths keep working.
-- GIS sign-in exchanges the credential once and never persists it. Access stays in memory;
+- OIDC sign-in exchanges the credential once and never persists it. Access stays in memory;
   only refresh and non-secret display profile use their versioned localStorage keys.
 - API requests use app access from `getTokenIfValid()`/`ensureAccessToken()` in the bearer header;
   refresh/retry is bounded and preserves the exact body and Idempotency-Key.

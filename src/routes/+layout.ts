@@ -4,18 +4,60 @@ import { redirect } from "@sveltejs/kit";
 import {
   getIsSignedIn,
   handleGoogleCallback,
+  hasRefreshToken,
   initializeSession,
 } from "$lib/auth";
 import { get } from "svelte/store";
-import { authSession, authOffline } from "$lib/stores/auth";
+import {
+  authNotice,
+  authSession,
+  authOffline,
+  setSignOut,
+} from "$lib/stores/auth";
 import { base } from "$app/paths";
+
+const STARTUP_TIMEOUT_MS = 10_000;
+let startup: Promise<void> | undefined;
+
+async function restoreSession(pathname: string) {
+  if (pathname === base || pathname === `${base}/`)
+    await handleGoogleCallback();
+  // Navigation while offline must not start another refresh retry.
+  if (!get(authOffline)) await initializeSession();
+}
+
+async function restoreStartup(pathname: string, launch: HTMLElement) {
+  const status = launch.querySelector("[aria-live]");
+  const unsubscribe = authNotice.subscribe((notice) => {
+    if (status)
+      status.textContent =
+        notice?.kind === "signing-in" ? "Signing you in…" : "Preparing…";
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const cap = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        if (get(authSession).kind === "initializing") {
+          if (hasRefreshToken()) authOffline.set(true);
+          else setSignOut();
+        }
+        if (get(authNotice)?.kind === "signing-in")
+          authNotice.set({ kind: "error" });
+        resolve();
+      }, STARTUP_TIMEOUT_MS);
+    });
+    await Promise.race([restoreSession(pathname), cap]);
+  } finally {
+    clearTimeout(timer);
+    unsubscribe();
+  }
+}
 
 export const load: LayoutLoad = async ({ url }) => {
   if (browser) {
-    if (url.pathname === base || url.pathname === `${base}/`)
-      await handleGoogleCallback();
-    // Navigation while offline must not start another refresh retry.
-    if (!get(authOffline)) await initializeSession();
+    const launch = document.getElementById("startup-launch");
+    if (launch) await (startup ??= restoreStartup(url.pathname, launch));
+    else await restoreSession(url.pathname);
     const publicRoute = [
       `${base}/`,
       `${base}/review`,

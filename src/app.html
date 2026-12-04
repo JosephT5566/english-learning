@@ -17,15 +17,131 @@
     <meta name="apple-mobile-web-app-title" content="English Learning" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <style>
+      #startup-launch {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        min-height: 100vh;
+        min-height: 100dvh;
+        background: #cad8e4;
+        color: #20394e;
+        font-family: system-ui, sans-serif;
+      }
+
+      #startup-app {
+        display: contents;
+      }
+
+      #startup-launch ~ #startup-app {
+        display: none;
+      }
+
+      .startup-icon {
+        width: 6rem;
+        height: 6rem;
+        border-radius: 0.9rem;
+        box-shadow: 0 6px 20px rgba(47, 78, 105, 0.08);
+      }
+
+      .startup-indicator {
+        display: grid;
+        place-items: center;
+        width: 2rem;
+        height: 2rem;
+        margin: 1rem 0;
+        border-radius: 50%;
+        background: white;
+      }
+
+      .startup-ring {
+        box-sizing: border-box;
+        width: 1rem;
+        height: 1rem;
+        border: 2px solid rgba(64, 117, 166, 0.25);
+        border-top-color: #315f89;
+        border-radius: 50%;
+        animation: startup-spin 1s linear infinite;
+      }
+
+      #startup-launch h1 {
+        margin: 0;
+        font:
+          750 1.5rem/1.25 system-ui,
+          sans-serif;
+        color: #20394e;
+      }
+
+      #startup-launch p {
+        margin: 0.35rem 0 0;
+        color: #60788c;
+      }
+
+      @keyframes startup-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .startup-ring {
+          animation: none;
+          border-color: #315f89;
+        }
+      }
+    </style>
+    <noscript>
+      <style>
+        #startup-launch {
+          display: none;
+        }
+
+        #startup-launch ~ #startup-app {
+          display: contents;
+        }
+      </style>
+    </noscript>
     %sveltekit.head%
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..900;1,6..96,400..900&family=Contrail+One&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media = 'all'"
     />
   </head>
   <body data-sveltekit-preload-data="hover">
-    <div style="display: contents">%sveltekit.body%</div>
+    <div id="startup-launch">
+      <img
+        class="startup-icon"
+        src="%sveltekit.assets%/icons/apple-touch-icon.png"
+        alt=""
+        width="96"
+        height="96"
+      />
+      <span class="startup-indicator" aria-hidden="true">
+        <span class="startup-ring"></span>
+      </span>
+      <h1>English Learning</h1>
+      <p aria-live="polite">Preparing…</p>
+    </div>
+    <script>
+      // SvelteKit boots through dynamic imports. Reveal the fallback on a chunk load failure.
+      window.addEventListener("unhandledrejection", (event) => {
+        if (
+          event.reason instanceof TypeError &&
+          /fetch.*module|import.*module|module.*load/i.test(
+            event.reason.message,
+          )
+        )
+          document.getElementById("startup-launch")?.remove();
+      });
+    </script>
+    <div id="startup-app">%sveltekit.body%</div>
   </body>
 </html>

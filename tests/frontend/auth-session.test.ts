@@ -1,7 +1,9 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
+import appTemplate from "../../src/app.html?raw";
 
 vi.mock("$app/environment", () => ({ browser: true }));
+vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
 const publicConfig = vi.hoisted(() => ({
   PUBLIC_GOOGLE_AUTH_CLIENT_ID: "test-client",
   PUBLIC_EMAIL_WHITE_LIST: "learner@example.test",
@@ -998,4 +1000,156 @@ it("offline guest exit retries on reconnect without losing pending answers", asy
   } finally {
     stop();
   }
+});
+
+describe("first startup", () => {
+  async function renderHome() {
+    const { default: HomePage } = await import("../../src/routes/+page.svelte");
+    const { render, screen } = await import("@testing-library/svelte/pure");
+    render(HomePage);
+    return screen;
+  }
+
+  async function start() {
+    const { load } = await import("../../src/routes/+layout");
+    return () =>
+      load({
+        url: new URL(window.location.href),
+        params: {},
+        route: { id: "/" },
+        data: null,
+        get tracing(): never {
+          throw new Error("Client layout must not access server tracing");
+        },
+        fetch,
+        setHeaders: () => {},
+        depends: () => {},
+        parent: async () => ({}),
+        untrack: (fn) => fn(),
+      });
+  }
+
+  beforeEach(() => {
+    const template = new DOMParser().parseFromString(appTemplate, "text/html");
+    document.body.append(...template.body.children);
+  });
+
+  afterEach(async () => {
+    const { cleanup } = await import("@testing-library/svelte/pure");
+    cleanup();
+    document.getElementById("startup-launch")?.remove();
+    document.getElementById("startup-app")?.remove();
+  });
+
+  it("prerenders the branded launch page with an accessible static indicator option", () => {
+    const shell = document.getElementById("startup-launch");
+    expect(shell).toHaveTextContent("English Learning");
+    expect(shell?.querySelector('[aria-live="polite"]')).toHaveTextContent(
+      "Preparing…",
+    );
+    expect(shell?.querySelector(".startup-indicator")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(shell?.querySelector("header, a, button")).toBeNull();
+    expect(appTemplate).toMatch(
+      /prefers-reduced-motion: reduce[\s\S]*?animation: none[\s\S]*?border-color: #315f89/,
+    );
+  });
+
+  it("announces signing in on the launch page while the exchange is pending", async () => {
+    const state = "startup-state";
+    const nonce = "startup-nonce";
+    const credential = `e30.${btoa(JSON.stringify({ email: profile.email, nonce })).replace(/=+$/, "")}.synthetic`;
+    sessionStorage.setItem(
+      "el_google_oidc_v1",
+      JSON.stringify({ state, nonce }),
+    );
+    history.replaceState(null, "", `/#state=${state}&id_token=${credential}`);
+    let complete!: (value: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const restore = (await start())();
+    try {
+      await vi.waitFor(() => {
+        expect(
+          document.querySelector("#startup-launch [aria-live]"),
+        ).toHaveTextContent("Signing you in…");
+        expect(fetch).toHaveBeenCalledOnce();
+      });
+    } finally {
+      complete(response(tokens()));
+      await restore;
+    }
+    expect(get(stores.authSession).kind).toBe("authenticated");
+  });
+
+  it("caps a pending refresh at ten seconds, retaining the token and allowing late recovery", async () => {
+    vi.useFakeTimers();
+    seed();
+    let complete!: (value: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const restore = (await start())();
+    let screen: Awaited<ReturnType<typeof renderHome>>;
+    try {
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(get(stores.authOffline)).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(get(stores.authOffline)).toBe(true);
+      expect(get(stores.authSession).kind).toBe("initializing");
+      expect(localStorage.getItem(auth.AUTH_REFRESH_STORAGE_KEY)).toBe(
+        "elr_seed",
+      );
+      await restore;
+      screen = await renderHome();
+      expect(
+        screen.getByRole("heading", { name: "You're offline" }),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Sign in with Google" }),
+      ).toBeNull();
+    } finally {
+      complete(response(tokens()));
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(get(stores.authSession).kind).toBe("authenticated");
+    expect(get(stores.authOffline)).toBe(false);
+    expect(
+      screen.getByRole("link", { name: /Start today.s review/ }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Sign in with Google" }),
+    ).toBeNull();
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it("finishes a token-free startup signed out and clears the cap timer", async () => {
+    vi.useFakeTimers();
+    const startLoad = await start();
+    const schedule = vi.spyOn(globalThis, "setTimeout");
+    const clear = vi.spyOn(globalThis, "clearTimeout");
+    await startLoad();
+    expect(get(stores.authSession).kind).toBe("signed-out");
+    expect(get(stores.authOffline)).toBe(false);
+    const cap = schedule.mock.calls.findIndex(([, delay]) => delay === 10_000);
+    expect(cap).toBeGreaterThanOrEqual(0);
+    expect(clear).toHaveBeenCalledWith(schedule.mock.results[cap]?.value);
+    expect(fetch).not.toHaveBeenCalled();
+    const screen = await renderHome();
+    expect(
+      screen.getByRole("button", { name: "Sign in with Google" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: /Continue as guest/ }),
+    ).toBeVisible();
+  });
 });

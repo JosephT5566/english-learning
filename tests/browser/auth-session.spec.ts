@@ -492,3 +492,69 @@ for (const result of ["wrong-state", "cancelled"] as const) {
     ).toBeEnabled();
   });
 }
+
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test.describe(`startup at 390px with reduced motion ${reducedMotion}`, () => {
+    test.use({ viewport: { width: 390, height: 844 }, reducedMotion });
+
+    test("shows the launch page until the first refresh completes", async ({
+      page,
+    }, testInfo) => {
+      await seedSignedIn(page);
+      let releaseRefresh!: () => void;
+      const pendingRefresh = new Promise<void>((resolve) => {
+        releaseRefresh = resolve;
+      });
+      await page.route("**/v1/auth/refresh", async (route) => {
+        await pendingRefresh;
+        await route.continue();
+      });
+      const launch = page.locator("#startup-launch");
+      try {
+        const refresh = page.waitForRequest("**/v1/auth/refresh");
+        await page.goto("./", { waitUntil: "commit" });
+        await expect(launch).toBeVisible();
+        await expect(launch.getByText("Preparing…")).toBeVisible();
+        await expect(page.locator("header")).toBeHidden();
+        await expect(page.getByText("Continue as guest")).toBeHidden();
+        await expect(page.getByText("Sign in with Google")).toBeHidden();
+        await expect(launch.locator(".startup-ring")).toHaveCSS(
+          "animation-name",
+          reducedMotion === "reduce" ? "none" : "startup-spin",
+        );
+        if (reducedMotion === "reduce")
+          await expect(launch.locator(".startup-ring")).toHaveCSS(
+            "border-bottom-color",
+            "rgb(49, 95, 137)",
+          );
+        await refresh;
+        await testInfo.attach("launch-390px", {
+          body: await launch.screenshot(),
+          contentType: "image/png",
+        });
+      } finally {
+        releaseRefresh();
+      }
+      await expect(launch).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: /Account menu for/ }),
+      ).toBeVisible();
+      await page.getByRole("link", { name: "Browse decks" }).click();
+      await expect(page).toHaveURL(/\/decks\?language=en$/);
+      await expect(launch).toHaveCount(0);
+    });
+  });
+}
+
+test("a signed-out startup reveals the Google button and guest CTA", async ({
+  page,
+}) => {
+  await page.goto("./");
+  await expect(page.locator("#startup-launch")).toHaveCount(0);
+  await expect(
+    page.locator("main").getByRole("button", { name: "Sign in with Google" }),
+  ).toBeVisible();
+  await expect(
+    page.locator("main").getByRole("button", { name: "Continue as guest" }),
+  ).toBeVisible();
+});

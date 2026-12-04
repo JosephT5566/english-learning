@@ -1257,3 +1257,16 @@ chunks independently of the review path.
 
 Removed explanatory copy from pages and forms. The assistant composer and JSON
 validation retain screen-reader descriptions, and review guidance remains screen-reader only.
+
+## Branded startup and Google OIDC redirect (#138, 2026-12-04)
+
+| Decision                                                                                                                                                                                    | Reason                                                                                                                                                                                                                    | Approved by |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| Replace the GIS script and rendered button with a shared button and a top-level Google OIDC implicit redirect.                                                                              | Script loading and button rendering raced during startup and could leave the GIS unavailable message visible.                                                                                                             | JosephT5566 |
+| Paint the launch shell in `#cad8e4` with the existing square Apple touch icon. Cap the initial restore and callback wait at 10 seconds.                                                     | The prerendered signed-out invitation could flash before restore. The launch color matches the manifest and theme color. A refresh still pending at the deadline can recover from the offline card with its token intact. | JosephT5566 |
+| Handle the callback at the app root, including the Pages base path. Consume the stored attempt, clear the fragment and check state and the token's nonce claim before app-session exchange. | The browser can bind the token to the redirect attempt. The backend has no corresponding redirect state and continues verifying the ID token and allowlist through the existing exchange.                                 | JosephT5566 |
+
+The root callback keeps the worker's network-first navigation. Google authorization requests
+bypass the worker. Guest export continues using its separate machine audience. Before merge,
+verify that Google returns to the same installed standalone PWA on a real iPhone and record
+how the iOS splash hands off to the launch page.

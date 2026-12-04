@@ -14,7 +14,7 @@ A strict script policy would block the deck editor even before JSON validation c
 
 The same installed Ajv/options/schema compile normally. Running that operation with
 `node --disallow-code-generation-from-strings` raises EvalError instead. This local diagnostic
-establishes the runtime compilation requirement, not browser CSP/GIS compatibility.
+establishes the runtime compilation requirement, not browser CSP/OIDC compatibility.
 [Ajv's primary documentation](https://ajv.js.org/standalone.html) recommends build-time standalone
 validators to avoid this CSP conflict. Removing runtime compilation is follow-up implementation,
 not a reason to weaken the approved script policy in #45.
@@ -32,24 +32,21 @@ not a reason to weaken the approved script policy in #45.
    hashed meta. Installed `@sveltejs/kit/src/runtime/server/page/render.js` registers its generated
    bootstrap with `csp.add_script` and inserts prerendered meta; a shared nonce on static Pages is
    inappropriate. Do not change PUBLIC variable/base-path behavior to build the policy.
-4. Restrict default resources to self; allow GIS script `https://accounts.google.com/gsi/client`
-   and its `/gsi/` parent for frame/connect/style, Google Fonts style/font hosts, the profile-image
+4. Restrict default resources to self. Include Google Fonts style/font hosts, the profile-image
    host and data images only if required, plus the build-time origin of `PUBLIC_API_BASE_URL` in
    connect-src. Include `worker-src 'self'` and `manifest-src 'self'` for PWA v1,
    object-src none and base-uri self. Do not rely on frame-ancestors in meta.
-   Follow the [GIS CSP documentation](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid#content_security_policy).
+   Account for the inline launch styles, boot failure handler and font load handler in `src/app.html`.
 5. Add Playwright policy coverage on home, guest review and a signed-in page, plus JSON editor
    loading. Register `securitypolicyviolation` and CSP-console-error capture before navigation;
-   assert none without filtering blocked origins/directives. Intercept the real
-   `https://accounts.google.com/gsi/client` URL like the existing GIS fixture, rather than serving
-   it from an invented allowed origin. Exercise sign-in, API calls, icons and dialogs/transitions.
+   assert none without filtering blocked origins/directives. Use the OIDC redirect fixture to intercept the actual
+   Google authorize URL and return a synthetic callback. Exercise sign-in, API calls, icons and dialogs/transitions.
 6. Build root/subpath artifacts and check index/fallback HTML contain the meta, generated bootstrap
    hashes and configured API origin. Verify each emitted inline script hash matches its bytes;
    reject unsafe script sources. A style-only `unsafe-inline` allowance, if actually required by
-   GIS/Svelte inline styling/transitions, is a separate maintainer judgement and must be explicit.
-7. Operator verifies real GIS, frames, callbacks, profile pictures and API exchange on GitHub Pages.
-   A mocked script cannot establish real GIS compatibility. See e2e item 26.
+   inline styling and transitions, is a separate maintainer judgement and must be explicit.
+7. Operator verifies the real Google redirect, callback, profile pictures and API exchange on GitHub Pages. See e2e item 26.
 
 The current build has no policy, so Phase 6 does not claim the requested policy/API-origin artifact
-check or zero-CSP-violation Playwright pass. Existing auth/GIS mock tests remain useful session
+check or zero-CSP-violation Playwright pass. Existing OIDC fixture tests remain useful session
 regressions only. No new skipped test is used to make an absent policy appear covered.
