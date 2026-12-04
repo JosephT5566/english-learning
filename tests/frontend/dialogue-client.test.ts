@@ -37,14 +37,19 @@ it.each([envelope, undefined, null])(
   },
 );
 it.each(["LEGACY-TRANSLATION-CANARY", null])(
-  "accepts an extra translation key with value %j",
+  "accepts a dialogue-v1 response with an extra translation key %j",
   async (translation) => {
     const legacy = {
       ...scene,
       content: { ...scene.content, translation },
     };
-    respond({ ...batch, items: [legacy] });
-    expect(await generateReviewDialogues([card.id])).toMatchObject(batch);
+    const v1 = { ...batch, prompt_version: "dialogue-v1", items: [legacy] };
+    respond({ ...page, dialogues: { ...v1, deferred_card_ids: [] } });
+    expect(
+      await getDueReviews("en", 10, { includeDialogues: true }),
+    ).toMatchObject({ dialogues: v1 });
+    respond(v1);
+    expect(await generateReviewDialogues([card.id])).toMatchObject(v1);
   },
 );
 it.each([

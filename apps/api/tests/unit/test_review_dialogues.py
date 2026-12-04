@@ -45,14 +45,30 @@ def validate(*items, cards=None):
 
 
 @pytest.mark.parametrize(
+    "translation",
+    [
+        "舊翻譯。",
+        "照" * 1001,
+        "An English translation.",
+        "<script>字</script>",
+        5,
+        None,
+    ],
+)
+@pytest.mark.parametrize(
     "make_item,item_type", [(dialogue, DialogueItem), (sentences, SentencesItem)]
 )
-def test_provider_translation_is_discarded(make_item, item_type):
-    item = {**make_item(), "translation": "舊翻譯。"}
+def test_provider_translation_is_discarded(make_item, item_type, translation):
+    item = {**make_item(), "translation": translation}
     result = validate(item)[A]
     assert isinstance(result, item_type)
     assert "translation" not in result.model_dump(mode="json")
     assert validate({**item, "owner": 1})[A] == "invalid_item"
+    bad = {
+        **item,
+        **({"turns": []} if item_type is DialogueItem else {"sentences": []}),
+    }
+    assert validate(bad)[A] == "invalid_item"
 
 
 def test_mixed_batch_isolates_failure():

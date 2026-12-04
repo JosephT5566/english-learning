@@ -227,9 +227,13 @@ def validate_batch(
             continue
         if results.get(card_id) != "missing_item":
             continue
-        entry.pop("translation", None)
         try:
-            item = _ITEM.validate_python({**entry, "card_id": card_id})
+            item = _ITEM.validate_python(
+                {
+                    **{k: v for k, v in entry.items() if k != "translation"},
+                    "card_id": card_id,
+                }
+            )
         except ValidationError:
             results[card_id] = "invalid_item"
         else:

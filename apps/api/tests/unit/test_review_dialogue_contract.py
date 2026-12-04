@@ -70,6 +70,9 @@ def test_prompt_and_card_data():
         "lyrics",
     ):
         assert rule in req.system
+    assert "Aim for 2-3 short lines of English per card." in req.system
+    assert "translat" not in req.system.lower()
+    assert "Chinese" not in req.system
 
 
 def test_response_uses_requested_order():

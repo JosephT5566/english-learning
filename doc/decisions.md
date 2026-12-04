@@ -1227,6 +1227,13 @@ field is unchanged.
 
 `PROMPT_VERSION` is now `dialogue-v2`. Cache lookups skip even unexpired `dialogue-v1`
 rows, which expire and are cleaned up under the existing rules. This change needs no
-migration or bulk delete. Cards with a v1 cache incur a one-time regeneration cost.
+migration or bulk delete. Cards with a v1 cache become cache misses and may consume daily quota when v2
+generation runs.
+
+Rollout order: deploy the frontend first. An already-open older client still requires
+`content.translation` on generated or cached contexts, so it discards the due dialogues
+block and treats the POST response as invalid until it reloads. Ordinary due cards still
+load and review as before. Deploying the API first is therefore a
+temporary degradation, not a data risk.
 
 Refs #123.
