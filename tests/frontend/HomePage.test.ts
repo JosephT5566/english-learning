@@ -48,10 +48,9 @@ describe("home practice activity", () => {
     expect(
       await screen.findByRole("heading", { name: "You've practiced today" }),
     ).toBeVisible();
+    expect(screen.getByText("Your answers were saved.")).toBeVisible();
     expect(
-      screen.queryByText(
-        /Your answers were saved. More cards may still be due/,
-      ),
+      screen.queryByText(/More cards may still be due/),
     ).not.toBeInTheDocument();
     setSignIn({ id: 2, email: "b@example.test" });
     expect(

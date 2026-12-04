@@ -105,6 +105,7 @@
             ? "You've practiced today"
             : "Make a little progress today"}
         </h2>
+        {#if practicedToday}<p>Your answers were saved.</p>{/if}
       </div>
 
       {#if $isSignedIn}

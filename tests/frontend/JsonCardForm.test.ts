@@ -233,6 +233,9 @@ describe("JSON card authoring", () => {
     await waitFor(() =>
       expect(screen.queryByText("Checking JSON…")).not.toBeInTheDocument(),
     );
+    expect(document.getElementById("json-local-validation")).toContainElement(
+      screen.getByText("JSON format looks valid."),
+    );
     expect(
       screen.queryByText(
         "JSON format looks valid. Preview to check it with your deck.",
