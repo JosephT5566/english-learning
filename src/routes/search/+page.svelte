@@ -211,10 +211,6 @@
 			/>
 		{/if}
 	</div>
-	<p class="intro">
-		Look up English and Japanese cards directly, or describe an idea to find related English words.
-	</p>
-
 	<div class="mode-switch" aria-label="Search mode">
 		<button
 			type="button"
@@ -287,11 +283,6 @@
 						/>{:else}<SearchIcon size={20} aria-hidden="true" />{/if}
 				</button>
 			</div>
-			<p class="search-hint">
-				{mode === 'keyword'
-					? 'Matches card words, meanings, readings, and deck content.'
-					: 'Describe what you remember; exact wording is not required.'}
-			</p>
 		</form>
 	{/if}
 
@@ -414,12 +405,6 @@
 		letter-spacing: -0.025em;
 		text-align: left;
 	}
-	.intro {
-		max-width: 42rem;
-		margin: 1rem 0 0;
-		color: #526b7f;
-		font-size: 1.05rem;
-	}
 	.mode-switch {
 		display: inline-flex;
 		gap: 0.25rem;
@@ -527,11 +512,6 @@
 		:global(.loading-icon) {
 			animation: none;
 		}
-	}
-	.search-hint {
-		margin: 0.55rem 0 0;
-		color: #60788c;
-		font-size: 0.82rem;
 	}
 	.state,
 	.notice {

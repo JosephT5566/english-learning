@@ -197,6 +197,9 @@ test("empty and network errors have distinct manual recovery", async ({
   await expect(
     page.getByRole("heading", { name: "No public cards available" }),
   ).toBeVisible();
+  await expect(
+    page.getByText("Come back when a collection is available."),
+  ).toHaveCount(0);
 });
 
 test("legacy guest route requires explicit choice and signed-in users get private review", async ({

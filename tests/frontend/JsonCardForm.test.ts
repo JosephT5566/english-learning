@@ -73,7 +73,19 @@ beforeEach(() => {
 describe("JSON card authoring", () => {
   it("retains preview drafts on expiry and disables bulk creation", async () => {
     setup();
+    expect(
+      screen.queryByText(/Use your own AI to prepare cards/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Start with the deck's prompt"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("One JSON object · 1–20 cards · up to 100,000 bytes"),
+    ).not.toBeInTheDocument();
     await preview();
+    expect(
+      screen.queryByText(/Selected cards are saved together/),
+    ).not.toBeInTheDocument();
     authSession.set({
       kind: "expired",
       profile: { id: 1, email: "owner@example.test" },
@@ -190,11 +202,21 @@ describe("JSON card authoring", () => {
     await fireEvent.input(input, {
       target: { value: JSON.stringify({ cards: [drafts[0]] }) },
     });
+    await waitFor(() =>
+      expect(screen.queryByText("Checking JSON…")).not.toBeInTheDocument(),
+    );
     expect(
-      await screen.findByText(
+      screen.queryByText(
         "JSON format looks valid. Preview to check it with your deck.",
       ),
-    ).toBeVisible();
+    ).not.toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-describedby", "json-local-validation");
+    const validationStatus = document.getElementById("json-local-validation");
+    expect(validationStatus).toHaveAttribute("role", "status");
+    expect(screen.getByText("JSON format looks valid.")).toHaveClass("sr-only");
+    expect(validationStatus).toContainElement(
+      screen.getByText("JSON format looks valid."),
+    );
     expect(input).not.toHaveAttribute("aria-invalid");
     expect(
       screen.getByRole("button", { name: "Validate and preview" }),
@@ -208,11 +230,14 @@ describe("JSON card authoring", () => {
     await fireEvent.input(input, {
       target: { value: JSON.stringify({ cards: [drafts[0]] }) },
     });
+    await waitFor(() =>
+      expect(screen.queryByText("Checking JSON…")).not.toBeInTheDocument(),
+    );
     expect(
-      await screen.findByText(
+      screen.queryByText(
         "JSON format looks valid. Preview to check it with your deck.",
       ),
-    ).toBeVisible();
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByText("Card 1 · meaning: This field is required."),
     ).not.toBeInTheDocument();
@@ -222,6 +247,16 @@ describe("JSON card authoring", () => {
     setup();
     await preview();
     await fireEvent.click(screen.getByRole("button", { name: "Edit card 1" }));
+    for (const text of [
+      "Start with the two things you need to study. Add detail only when it helps.",
+      "Pronunciation, type, definition, and date",
+      "Sentence, translation, and source",
+      "Synonyms and antonyms",
+      "Personal context and supplementary detail",
+      "Press Enter or choose Add. Commas separate words.",
+    ]) {
+      expect(screen.queryAllByText(text)).toHaveLength(0);
+    }
     await fireEvent.input(screen.getByLabelText("Meaning"), {
       target: { value: "   " },
     });

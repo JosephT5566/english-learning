@@ -288,12 +288,7 @@
 </script>
 
 <div class="json-authoring">
-  <p class="management-subtitle">
-    Use your own AI to prepare cards. Review them here before adding them to
-    this deck.
-  </p>
   <div class="prompt-heading">
-    <strong>Start with the deck's prompt</strong>
     <button type="button" class="secondary-button" onclick={copyPrompt}
       >{copied ? "Prompt copied" : "Copy prompt"}</button
     >
@@ -327,7 +322,6 @@
     >
     <span class="input-hint" role="status">{formatNotice}</span>
   </div>
-  <p class="input-hint">One JSON object · 1–20 cards · up to 100,000 bytes</p>
   <div id="json-local-validation" role="status" aria-live="polite">
     {#if !validationPending && localResult && !localResult.valid && messages.length}
       {#each localIssues as issue, index (index)}
@@ -347,9 +341,7 @@
       {/each}
     {/if}
     {#if validationPending}<p class="input-hint">Checking JSON…</p>
-    {:else if localResult?.valid}<p class="input-hint">
-        JSON format looks valid. Preview to check it with your deck.
-      </p>
+    {:else if localResult?.valid}<p class="sr-only">JSON format looks valid.</p>
     {:else if localResult && !messages.length}
       <div class="json-errors">
         <strong>Check this JSON</strong>
@@ -410,10 +402,6 @@
         The selected cards' result was not confirmed. Retry the unchanged cards
         before editing or starting another set.
       </p>{/if}
-    <p class="input-hint">
-      Selected cards are saved together. If any card is rejected, no new cards
-      are added.
-    </p>
     <ul class="draft-list">
       {#each queue.entries as entry, index (index)}
         <li class:added={entry.status === "confirmed"}>
