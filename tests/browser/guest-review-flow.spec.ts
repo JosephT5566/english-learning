@@ -1,9 +1,4 @@
-import {
-  installMockGis,
-  seedSignedIn,
-  signInAs,
-  fixtureUserId,
-} from "./auth-fixture";
+import { seedSignedIn, signInAs, fixtureUserId } from "./auth-fixture";
 import { expect, test, type Page } from "@playwright/test";
 
 let root = "";
@@ -97,7 +92,6 @@ for (const width of [1280, 390]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: 850 });
-    await installMockGis(page);
     await seed(page);
     await page.context().addCookies([
       {

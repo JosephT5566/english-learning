@@ -7,9 +7,7 @@ import { tick } from "svelte";
 vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
 vi.mock("$lib/auth", () => ({
   enterGuestSession: vi.fn(),
-  initGsiOnce: vi.fn(),
-  renderGoogleButton: vi.fn(),
-  onSignInError: () => () => {},
+  beginGoogleSignIn: vi.fn(),
 }));
 
 describe("home practice activity", () => {

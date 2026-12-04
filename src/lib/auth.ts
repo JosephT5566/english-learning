@@ -6,6 +6,13 @@ import { env } from "$env/dynamic/public";
 import { browser } from "$app/environment";
 import { get } from "svelte/store";
 import {
+  buildGoogleAuthorizeUrl,
+  createOidcAttempt,
+  credentialClaim,
+  parseOidcFragment,
+  validateOidcCallback,
+} from "./oidc";
+import {
   authSession,
   authOffline,
   authNotice,
@@ -43,9 +50,7 @@ let replayFlight: {
   generation: number;
   promise: Promise<void>;
 } | null = null;
-let gsiInitialized = false;
-const renderedButtons = new WeakSet<HTMLElement>();
-const signInErrorListeners = new Set<(error: Error) => void>();
+const OIDC_ATTEMPT_KEY = "el_google_oidc_v1";
 
 function read(key: string): string | null {
   try {
@@ -64,6 +69,9 @@ function remove(key: string) {
 function refreshToken(): string | null {
   const token = read(AUTH_REFRESH_STORAGE_KEY);
   return token?.startsWith("elr_") ? token : null;
+}
+export function hasRefreshToken(): boolean {
+  return refreshToken() !== null;
 }
 function isProfile(value: unknown): value is SessionProfile {
   if (
@@ -224,6 +232,16 @@ function isTokenResponse(value: unknown): value is TokenResponse {
     )
   );
 }
+function hasSignInFailureNotice() {
+  const kind = get(authNotice)?.kind;
+  return kind === "cancelled" || kind === "error";
+}
+
+function announcePendingExpiry() {
+  if (!hasSignInFailureNotice() && consumePendingExpiredNotice())
+    authNotice.set({ kind: "pending-expired" });
+}
+
 function acceptTokens(value: unknown): {
   profile: SessionProfile;
   cleared: number;
@@ -255,6 +273,8 @@ function acceptTokens(value: unknown): {
   setPendingGuestMode(false);
   const reconciliation = reconcilePendingOwner(profile.id, profile.email);
   setSignIn(profile);
+  if (hasSignInFailureNotice())
+    return { profile, cleared: reconciliation.cleared };
   if (reconciliation.cleared)
     authNotice.set({
       kind: "account-changed",
@@ -269,8 +289,7 @@ function acceptTokens(value: unknown): {
     )
   )
     authNotice.set(null);
-  if (consumePendingExpiredNotice())
-    authNotice.set({ kind: "pending-expired" });
+  announcePendingExpiry();
   return { profile, cleared: reconciliation.cleared };
 }
 export function refreshSession(): Promise<string | null> {
@@ -448,25 +467,6 @@ export async function replayPendingReviews(): Promise<void> {
   });
   return flight.promise;
 }
-function credentialEmail(credential: string): string | undefined {
-  try {
-    const payload = credential.split(".")[1];
-    const bytes = Uint8Array.from(
-      atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
-      (char) => char.charCodeAt(0),
-    );
-    const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    if (
-      typeof value === "object" &&
-      value !== null &&
-      "email" in value &&
-      typeof value.email === "string"
-    )
-      return value.email;
-  } catch {
-    /* Unverified display data is optional and never authorizes a request. */
-  }
-}
 export async function exchangeCredential(credential: string): Promise<void> {
   const refresh = refreshToken();
   const access = accessToken;
@@ -480,6 +480,7 @@ export async function exchangeCredential(credential: string): Promise<void> {
     if (!credential)
       throw new Error("Sign-in did not finish. Please try again.");
     await logoutTokens(refresh, access);
+    if (attempt !== generation) return;
     const value = await authRequest("session", { credential });
     if (attempt !== generation) return;
     acceptTokens(value);
@@ -493,50 +494,77 @@ export async function exchangeCredential(credential: string): Promise<void> {
       cause instanceof AuthFailure &&
       cause.status === 403 &&
       cause.code === "account_not_allowed";
-    const email = rejected ? credentialEmail(credential) : undefined;
+    const email = rejected ? credentialClaim(credential, "email") : undefined;
     authNotice.set({ kind: "error", ...(email ? { email } : {}) });
-    const error = new Error("Sign-in did not finish. Please try again.");
-    for (const listener of signInErrorListeners) listener(error);
   }
 }
-export function initGsiOnce() {
-  if (!browser || gsiInitialized) return;
-  const gis = window.google?.accounts?.id;
-  if (!gis) throw new Error("Google Identity Services 未載入");
-  const emailWhiteList = PUBLIC_EMAIL_WHITE_LIST.split(",");
-  gis.initialize({
-    client_id: PUBLIC_GOOGLE_AUTH_CLIENT_ID,
-    cancel_on_tap_outside: false,
-    use_fedcm_for_prompt: true,
-    callback: async (res: { credential?: string }) => {
-      const credential = res?.credential ?? "";
-      const email = credentialEmail(credential);
-      // UX precheck only; the exchange verifies identity and server authorization.
-      if (!email || !emailWhiteList.includes(email.toLowerCase())) {
-        authNotice.set({ kind: "error", ...(email ? { email } : {}) });
-        const error = new Error("Google login failed: Email not in whitelist");
-        for (const listener of signInErrorListeners) listener(error);
-        return;
-      }
-      await exchangeCredential(credential);
-    },
-  });
-  gsiInitialized = true;
+
+export function beginGoogleSignIn(base: string): void {
+  authNotice.set(null);
+  try {
+    const attempt = createOidcAttempt();
+    const url = buildGoogleAuthorizeUrl({
+      origin: window.location.origin,
+      base,
+      clientId: PUBLIC_GOOGLE_AUTH_CLIENT_ID,
+      attempt,
+    });
+    sessionStorage.setItem(OIDC_ATTEMPT_KEY, JSON.stringify(attempt));
+    window.location.assign(url.href);
+  } catch {
+    try {
+      sessionStorage.removeItem(OIDC_ATTEMPT_KEY);
+    } catch {
+      /* Storage may be disabled. */
+    }
+    signInOpen.set(false);
+    authNotice.set({ kind: "error" });
+  }
 }
-export function renderGoogleButton(container: HTMLElement) {
-  if (!container || renderedButtons.has(container)) return;
-  container.innerHTML = "";
-  window.google.accounts.id.renderButton(container, {
-    type: "standard",
-    theme: "outline",
-    size: "large",
-    text: "signin_with",
-    shape: "pill",
-    logo_alignment: "left",
-    width: Math.min(320, container.clientWidth || 320),
-  });
-  renderedButtons.add(container);
+
+export function expirePendingGoogleCallback() {
+  if (get(authNotice)?.kind !== "signing-in") return;
+  generation++;
+  authNotice.set({ kind: "error" });
 }
+
+export async function handleGoogleCallback() {
+  const { hash, pathname, search } = window.location;
+  const params = parseOidcFragment(hash);
+  if (!params) return;
+
+  // Preserve the router's history state and remove the credential before any request.
+  history.replaceState(history.state, "", pathname + search);
+  let storedAttempt: string | null;
+  try {
+    storedAttempt = sessionStorage.getItem(OIDC_ATTEMPT_KEY);
+    sessionStorage.removeItem(OIDC_ATTEMPT_KEY);
+  } catch {
+    authNotice.set({ kind: "error" });
+    return;
+  }
+  const result = validateOidcCallback(params, storedAttempt);
+  if (result.kind !== "credential") {
+    authNotice.set(result);
+    return;
+  }
+
+  const email = credentialClaim(result.credential, "email");
+  // UX precheck only. The API verifies identity and enforces its own allowlist.
+  if (
+    !email ||
+    !PUBLIC_EMAIL_WHITE_LIST.split(",").includes(email.toLowerCase())
+  ) {
+    authNotice.set({ kind: "error", ...(email ? { email } : {}) });
+    return;
+  }
+  const exchange = exchangeCredential(result.credential);
+  const attempt = generation;
+  await exchange;
+  // A superseded callback cannot continue into session restoration.
+  return attempt === generation;
+}
+
 export async function signOut(): Promise<void> {
   const refresh = refreshToken();
   const access = accessToken;
@@ -550,11 +578,6 @@ export async function signOut(): Promise<void> {
   setSignOut();
   signInOpen.set(false);
   authNotice.set({ kind: "signed-out" });
-  try {
-    window.google?.accounts?.id?.disableAutoSelect?.();
-  } catch {
-    /* GIS may be unavailable. */
-  }
   void logoutTokens(refresh, access);
 }
 function clearGuestSelection() {
@@ -652,8 +675,7 @@ export async function initializeSession(): Promise<void> {
     authSession.set({ kind: "guest" });
     try {
       inspectPendingReviews();
-      if (consumePendingExpiredNotice())
-        authNotice.set({ kind: "pending-expired" });
+      announcePendingExpiry();
     } catch {
       /* Count metadata is optional. */
     }
@@ -663,8 +685,7 @@ export async function initializeSession(): Promise<void> {
   setPendingGuestMode(false);
   try {
     inspectPendingReviews();
-    if (consumePendingExpiredNotice())
-      authNotice.set({ kind: "pending-expired" });
+    announcePendingExpiry();
   } catch {
     /* Private recovery reports storage errors at submission. */
   }
@@ -732,11 +753,5 @@ export function watchSession(): () => void {
     window.removeEventListener("focus", refresh);
     window.removeEventListener("online", refresh);
     window.clearInterval(timer);
-  };
-}
-export function onSignInError(listener: (error: Error) => void) {
-  signInErrorListeners.add(listener);
-  return () => {
-    signInErrorListeners.delete(listener);
   };
 }

@@ -1,5 +1,4 @@
 import { expect, test } from "@playwright/test";
-import { installMockGis } from "./auth-fixture";
 import { card, dialogueFor } from "../frontend/review-fixture";
 
 const second = {
@@ -12,7 +11,6 @@ for (const revealEarly of [true, false]) {
   test(`owned review resolves deferred context with early reveal ${revealEarly}`, async ({
     page,
   }) => {
-    await installMockGis(page);
     const dueUrls: string[] = [];
     await page.route("**/v1/reviews/due?*", (route) => {
       dueUrls.push(route.request().url());
@@ -92,7 +90,6 @@ test("consent leaves the card and answer controls usable at 390px", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 700 });
-  await installMockGis(page);
   await page.route("**/v1/reviews/due?*", (route) =>
     route.fulfill({
       json: {

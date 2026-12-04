@@ -96,7 +96,7 @@ flowchart LR
 
 The browser is not a trusted authorization or data-integrity boundary. Apps Script is the current server boundary and uses the script owner's authority to access the Sheet.
 
-## Flow 1: Google sign-in and token lifecycle
+## Flow 1: Historical GIS sign-in and token lifecycle
 
 ### Trace
 

@@ -5,7 +5,7 @@
   import { goto } from "$app/navigation";
   import WifiOff from "@lucide/svelte/icons/wifi-off";
   import { pendingReviewInfo } from "$lib/review/pending";
-  import GoogleSignIn from "$lib/components/GoogleSignIn.svelte";
+  import GoogleAuthButton from "$lib/components/GoogleAuthButton.svelte";
   import { authSession, authOffline, isSignedIn } from "$lib/stores/auth";
   import { hasPracticedToday, localReviewDate } from "$lib/review/activity";
 
@@ -130,7 +130,7 @@
           minutes or until you close this tab.
         </p>
         <div class="sign-in-block">
-          <GoogleSignIn />
+          <GoogleAuthButton />
         </div>
       {/if}
     {/if}

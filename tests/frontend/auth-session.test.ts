@@ -1,7 +1,9 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
+import appTemplate from "../../src/app.html?raw";
 
 vi.mock("$app/environment", () => ({ browser: true }));
+vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
 const publicConfig = vi.hoisted(() => ({
   PUBLIC_GOOGLE_AUTH_CLIENT_ID: "test-client",
   PUBLIC_EMAIL_WHITE_LIST: "learner@example.test",
@@ -29,27 +31,17 @@ function seed() {
   localStorage.setItem("el_auth_refresh_v1", "elr_seed");
   localStorage.setItem("el_auth_profile_v1", JSON.stringify(profile));
 }
-function googleSignIn() {
-  let callback: (value: {
-    credential: string;
-  }) => Promise<void> = async () => {};
-  Object.defineProperty(window, "google", {
-    configurable: true,
-    value: {
-      accounts: {
-        id: {
-          initialize: vi.fn((options) => {
-            callback = options.callback;
-          }),
-        },
-      },
-    },
-  });
-  auth.initGsiOnce();
-  return (email: string) =>
-    callback({
-      credential: `e30.${btoa(JSON.stringify({ email }))}.synthetic`,
-    });
+function googleSignIn(email: string, header = "e30") {
+  const state = "test-state";
+  const nonce = "test-nonce";
+  const credential = `${header}.${btoa(JSON.stringify({ email, nonce })).replace(/=+$/, "")}.synthetic`;
+  sessionStorage.setItem("el_google_oidc_v1", JSON.stringify({ state, nonce }));
+  history.replaceState(
+    null,
+    "",
+    `/?keep=1#state=${state}&id_token=${credential}`,
+  );
+  return auth.handleGoogleCallback();
 }
 const payload = {
   items: [
@@ -66,6 +58,7 @@ beforeEach(async () => {
   publicConfig.PUBLIC_EMAIL_WHITE_LIST = profile.email;
   localStorage.clear();
   sessionStorage.clear();
+  history.replaceState(null, "", "/");
   stores = await import("$lib/stores/auth");
   pending = await import("$lib/review/pending");
   auth = await import("$lib/auth");
@@ -85,15 +78,12 @@ describe("app-issued browser session", () => {
     pending.savePendingSubmission(command);
     const raw = localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY);
     vi.mocked(fetch).mockClear();
-    const error = vi.fn();
-    const stop = auth.onSignInError(error);
-    await googleSignIn()("rejected@example.test");
+    await googleSignIn("rejected@example.test");
     expect(fetch).not.toHaveBeenCalled();
     expect(get(stores.authNotice)).toEqual({
       kind: "error",
       email: "rejected@example.test",
     });
-    expect(error).toHaveBeenCalledOnce();
     expect(auth.getTokenIfValid()).toBe("ela_one");
     expect(localStorage.getItem("el_auth_refresh_v1")).toBe("elr_one");
     expect(localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY)).toBe(raw);
@@ -102,7 +92,6 @@ describe("app-issued browser session", () => {
     expect(auth.getTokenIfValid()).toBeNull();
     expect(localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY)).toBe(raw);
     expect(fetch).not.toHaveBeenCalled();
-    stop();
   });
   it.each([
     ["learner@example.test", "learner@example.test"],
@@ -112,7 +101,7 @@ describe("app-issued browser session", () => {
     "browser allowlist %j permits %j before authoritative exchange",
     async (allowlist, email) => {
       publicConfig.PUBLIC_EMAIL_WHITE_LIST = allowlist;
-      await googleSignIn()(email);
+      await googleSignIn(email);
       expect(fetch).toHaveBeenCalledOnce();
       expect(fetch).toHaveBeenCalledWith(
         "https://api.example.test/v1/auth/session",
@@ -136,7 +125,7 @@ describe("app-issued browser session", () => {
     async (allowlist, email) => {
       publicConfig.PUBLIC_EMAIL_WHITE_LIST = allowlist;
       await auth.initializeSession();
-      await googleSignIn()(email);
+      await googleSignIn(email);
       expect(fetch).not.toHaveBeenCalled();
       expect(get(stores.authSession).kind).toBe("signed-out");
       expect(get(stores.authNotice)).toEqual({ kind: "error", email });
@@ -147,7 +136,7 @@ describe("app-issued browser session", () => {
     vi.mocked(fetch).mockResolvedValue(
       response({ error: { code: "account_not_allowed" } }, 403),
     );
-    await googleSignIn()(profile.email);
+    await googleSignIn(profile.email);
     expect(fetch).toHaveBeenCalledOnce();
     expect(get(stores.authNotice)).toEqual({
       kind: "error",
@@ -158,20 +147,27 @@ describe("app-issued browser session", () => {
     expect(auth.enterGuestSession()).toEqual({ ok: true });
     expect(get(stores.authSession).kind).toBe("guest");
   });
-  it("exchanges GIS credentials once and stores only refresh and display profile", async () => {
-    let callback: (value: {
-      credential: string;
-    }) => Promise<void> = async () => {};
-    const initialize = vi.fn((options) => {
-      callback = options.callback;
+  it("consumes the callback before exchange and stores only refresh and display profile", async () => {
+    const credential = `e30.${btoa(JSON.stringify({ email: profile.email, nonce: "test-nonce" })).replace(/=+$/, "")}.synthetic`;
+    const beforeExchange = vi.fn(() => ({
+      hash: location.hash,
+      search: location.search,
+      attempt: sessionStorage.getItem("el_google_oidc_v1"),
+      notice: get(stores.authNotice),
+    }));
+    vi.mocked(fetch).mockImplementation(async () => {
+      beforeExchange();
+      return response(tokens());
     });
-    Object.defineProperty(window, "google", {
-      configurable: true,
-      value: { accounts: { id: { initialize } } },
+    await googleSignIn(profile.email);
+    await auth.handleGoogleCallback();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(beforeExchange).toHaveReturnedWith({
+      hash: "",
+      search: "?keep=1",
+      attempt: null,
+      notice: { kind: "signing-in" },
     });
-    auth.initGsiOnce();
-    const credential = `e30.${btoa(JSON.stringify({ email: profile.email }))}.synthetic`;
-    await callback({ credential });
     expect(fetch).toHaveBeenCalledWith(
       "https://api.example.test/v1/auth/session",
       expect.objectContaining({ body: JSON.stringify({ credential }) }),
@@ -337,11 +333,6 @@ describe("app-issued browser session", () => {
     await auth.initializeSession();
     const command = pending.createPendingSubmission(7, payload);
     pending.savePendingSubmission(command);
-    const disableAutoSelect = vi.fn();
-    Object.defineProperty(window, "google", {
-      configurable: true,
-      value: { accounts: { id: { disableAutoSelect } } },
-    });
     await auth.signOut();
     expect(fetch).toHaveBeenLastCalledWith(
       "https://api.example.test/v1/auth/logout",
@@ -352,7 +343,6 @@ describe("app-issued browser session", () => {
     expect(localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY)).toBe(
       JSON.stringify(command),
     );
-    expect(disableAutoSelect).toHaveBeenCalledOnce();
   });
   it("other-tab sign-out preserves the page identity and pending work", async () => {
     seed();
@@ -1010,4 +1000,294 @@ it("offline guest exit retries on reconnect without losing pending answers", asy
   } finally {
     stop();
   }
+});
+
+it("clears the OIDC attempt when Google navigation throws", () => {
+  let storedAttempt: string | null = null;
+  const assign = vi.fn(() => {
+    storedAttempt = sessionStorage.getItem("el_google_oidc_v1");
+    throw new Error("Navigation failed");
+  });
+  vi.stubGlobal("window", { location: { origin: location.origin, assign } });
+  auth.beginGoogleSignIn("");
+  expect(assign).toHaveBeenCalledOnce();
+  expect(storedAttempt).not.toBeNull();
+  expect(sessionStorage.getItem("el_google_oidc_v1")).toBeNull();
+  expect(get(stores.authNotice)).toEqual({ kind: "error" });
+});
+
+it("rejects a malformed JWT header with valid callback state and nonce", async () => {
+  await googleSignIn(profile.email, "bm90LWpzb24");
+  expect(fetch).not.toHaveBeenCalled();
+  expect(get(stores.authNotice)).toEqual({ kind: "error" });
+});
+
+describe("first startup", () => {
+  async function renderHome() {
+    const { default: HomePage } = await import("../../src/routes/+page.svelte");
+    const { render, screen } = await import("@testing-library/svelte/pure");
+    render(HomePage);
+    return screen;
+  }
+
+  async function start() {
+    const { load } = await import("../../src/routes/+layout");
+    return () =>
+      load({
+        url: new URL(window.location.href),
+        params: {},
+        route: { id: "/" },
+        data: null,
+        get tracing(): never {
+          throw new Error("Client layout must not access server tracing");
+        },
+        fetch,
+        setHeaders: () => {},
+        depends: () => {},
+        parent: async () => ({}),
+        untrack: (fn) => fn(),
+      });
+  }
+
+  beforeEach(() => {
+    const template = new DOMParser().parseFromString(appTemplate, "text/html");
+    document.body.append(...template.body.children);
+  });
+
+  afterEach(async () => {
+    const { cleanup } = await import("@testing-library/svelte/pure");
+    cleanup();
+    document.getElementById("startup-launch")?.remove();
+    document.getElementById("startup-app")?.remove();
+  });
+
+  it("prerenders the branded launch page with an accessible static indicator option", () => {
+    const shell = document.getElementById("startup-launch");
+    expect(shell).toHaveTextContent("English Learning");
+    expect(shell?.querySelector('[aria-live="polite"]')).toHaveTextContent(
+      "Preparing…",
+    );
+    expect(shell?.querySelector(".startup-indicator")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(shell?.querySelector("header, a, button")).toBeNull();
+    expect(appTemplate).toMatch(
+      /prefers-reduced-motion: reduce[\s\S]*?animation: none[\s\S]*?border-color: #315f89/,
+    );
+  });
+
+  it("announces signing in on the launch page while the exchange is pending", async () => {
+    const state = "startup-state";
+    const nonce = "startup-nonce";
+    const credential = `e30.${btoa(JSON.stringify({ email: profile.email, nonce })).replace(/=+$/, "")}.synthetic`;
+    sessionStorage.setItem(
+      "el_google_oidc_v1",
+      JSON.stringify({ state, nonce }),
+    );
+    history.replaceState(null, "", `/#state=${state}&id_token=${credential}`);
+    let complete!: (value: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const restore = (await start())();
+    try {
+      await vi.waitFor(() => {
+        expect(
+          document.querySelector("#startup-launch [aria-live]"),
+        ).toHaveTextContent("Signing you in…");
+        expect(fetch).toHaveBeenCalledOnce();
+      });
+    } finally {
+      complete(response(tokens()));
+      await restore;
+    }
+    expect(get(stores.authSession).kind).toBe("authenticated");
+  });
+
+  it("caps a pending refresh at ten seconds, retaining the token and allowing late recovery", async () => {
+    vi.useFakeTimers();
+    seed();
+    let complete!: (value: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const restore = (await start())();
+    let screen: Awaited<ReturnType<typeof renderHome>>;
+    try {
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(get(stores.authOffline)).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(get(stores.authOffline)).toBe(true);
+      expect(get(stores.authSession).kind).toBe("initializing");
+      expect(localStorage.getItem(auth.AUTH_REFRESH_STORAGE_KEY)).toBe(
+        "elr_seed",
+      );
+      await restore;
+      screen = await renderHome();
+      expect(
+        screen.getByRole("heading", { name: "You're offline" }),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Sign in with Google" }),
+      ).toBeNull();
+    } finally {
+      complete(response(tokens()));
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(get(stores.authSession).kind).toBe("authenticated");
+    expect(get(stores.authOffline)).toBe(false);
+    expect(
+      screen.getByRole("link", { name: /Start today.s review/ }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Sign in with Google" }),
+    ).toBeNull();
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it.each([false, true])(
+    "fences the callback at 10 seconds with held logout %s",
+    async (heldLogout) => {
+      vi.useFakeTimers();
+      if (heldLogout) seed();
+      const state = "test-state";
+      const nonce = "test-nonce";
+      const credential = `e30.${btoa(JSON.stringify({ email: profile.email, nonce })).replace(/=+$/, "")}.synthetic`;
+      sessionStorage.setItem(
+        "el_google_oidc_v1",
+        JSON.stringify({ state, nonce }),
+      );
+      history.replaceState(null, "", `/#state=${state}&id_token=${credential}`);
+      pending.savePendingSubmission(
+        pending.createPendingSubmission(7, payload),
+      );
+      let complete!: (value: Response) => void;
+      vi.mocked(fetch).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            complete = resolve;
+          }),
+      );
+      const restore = (await start())();
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(
+        `https://api.example.test/v1/auth/${heldLogout ? "logout" : "session"}`,
+        expect.anything(),
+      );
+      expect(get(stores.authNotice)).toEqual({ kind: "signing-in" });
+      await vi.advanceTimersByTimeAsync(1);
+      await restore;
+      expect(get(stores.authNotice)).toEqual({ kind: "error" });
+      complete(
+        heldLogout
+          ? new Response(null, { status: 204 })
+          : response(tokens("late")),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(auth.getTokenIfValid()).toBeNull();
+      expect(auth.hasRefreshToken()).toBe(false);
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(get(stores.authNotice)).toEqual({ kind: "error" });
+      expect(auth.enterGuestSession()).toEqual({ ok: true });
+      expect(get(stores.authSession).kind).toBe("guest");
+    },
+  );
+
+  it("shows offline after two superseded startup refresh responses", async () => {
+    seed();
+    vi.mocked(fetch).mockImplementation(async () =>
+      response({ error: { code: "refresh_superseded" } }, 409),
+    );
+    await (
+      await start()
+    )();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(get(stores.authSession).kind).toBe("initializing");
+    expect(auth.hasRefreshToken()).toBe(true);
+    expect(get(stores.authOffline)).toBe(true);
+  });
+
+  it.each([false, true])(
+    "keeps callback cancellation through refresh with expired pending work %s",
+    async (expiredPending) => {
+      seed();
+      sessionStorage.setItem(
+        "el_google_oidc_v1",
+        JSON.stringify({ state: "cancel-state", nonce: "cancel-nonce" }),
+      );
+      history.replaceState(
+        null,
+        "",
+        "/#state=cancel-state&error=access_denied",
+      );
+      if (expiredPending) {
+        vi.useFakeTimers();
+        const started = Date.now();
+        pending.savePendingSubmission(
+          pending.createPendingSubmission(
+            7,
+            payload,
+            started - pending.PENDING_REVIEW_TTL_MS + 10,
+          ),
+        );
+        vi.setSystemTime(started + 11);
+      }
+      await (
+        await start()
+      )();
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(
+        "https://api.example.test/v1/auth/refresh",
+        expect.anything(),
+      );
+      expect(get(stores.authSession).kind).toBe("authenticated");
+      expect(get(stores.authNotice)).toEqual({ kind: "cancelled" });
+    },
+  );
+
+  it("shows a reload control at the bootstrap watchdog deadline", async () => {
+    vi.useFakeTimers();
+    const template = new DOMParser().parseFromString(appTemplate, "text/html");
+    const reload = vi.fn();
+    for (const script of template.body.querySelectorAll("script"))
+      new Function("location", script.textContent ?? "")({ reload });
+    await vi.advanceTimersByTimeAsync(14_999);
+    const launch = document.getElementById("startup-launch");
+    const status = launch?.querySelector("[aria-live]");
+    expect(status).toHaveTextContent("Preparing…");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(status).toHaveTextContent("Couldn't start the app.");
+    expect(launch?.querySelector(".startup-ring")).toBeNull();
+    const retry = launch?.querySelector("button");
+    expect(retry).toHaveTextContent("Try again");
+    retry?.click();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("finishes a token-free startup signed out and clears the cap timer", async () => {
+    vi.useFakeTimers();
+    const startLoad = await start();
+    const schedule = vi.spyOn(globalThis, "setTimeout");
+    const clear = vi.spyOn(globalThis, "clearTimeout");
+    await startLoad();
+    expect(get(stores.authSession).kind).toBe("signed-out");
+    expect(get(stores.authOffline)).toBe(false);
+    const cap = schedule.mock.calls.findIndex(([, delay]) => delay === 10_000);
+    expect(cap).toBeGreaterThanOrEqual(0);
+    expect(clear).toHaveBeenCalledWith(schedule.mock.results[cap]?.value);
+    expect(fetch).not.toHaveBeenCalled();
+    const screen = await renderHome();
+    expect(
+      screen.getByRole("button", { name: "Sign in with Google" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: /Continue as guest/ }),
+    ).toBeVisible();
+  });
 });

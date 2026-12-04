@@ -15,6 +15,7 @@ export type AuthSession =
 export type AuthNotice =
   | null
   | { kind: "signing-in" }
+  | { kind: "cancelled" }
   | { kind: "expired" }
   | { kind: "signed-out" }
   | { kind: "other-tab" }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import Header from "./Header.svelte";
   import SessionStatus from "$lib/components/SessionStatus.svelte";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { watchSession } from "$lib/auth";
   import "../app.css";
   import { dev } from "$app/environment";
@@ -12,6 +12,15 @@
   import { registerPwa } from "$lib/pwa/register";
 
   let { children } = $props();
+  onMount(() => {
+    const launch = document.getElementById("startup-launch");
+    // Reveal the hydrated app after Svelte flushes the restored session state.
+    if (launch)
+      void tick().then(() => {
+        launch.remove();
+        document.getElementById("main-content")?.focus({ preventScroll: true });
+      });
+  });
   onMount(watchSession);
   onMount(() => registerPwa(base, dev));
   let offlineRedirected = false;

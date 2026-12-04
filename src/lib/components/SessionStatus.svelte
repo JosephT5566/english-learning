@@ -54,6 +54,8 @@
         {#if notice.email}<strong>{notice.email}</strong> can't open private decks.
           Try another Google account, or practise as a guest.
         {:else}Sign-in did not finish. Please try again.{/if}
+      {:else if notice?.kind === "cancelled"}
+        Sign-in was cancelled.
       {:else if notice?.kind === "signing-in"}
         <span class="spinner" aria-hidden="true"></span> Signing you in&hellip;
       {:else if guestPending}

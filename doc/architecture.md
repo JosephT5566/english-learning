@@ -9,7 +9,7 @@ Last updated: 2026-11-18
 - TypeScript with strict mode.
 - Tailwind CSS v4 through `@tailwindcss/vite`.
 - Static adapter (`@sveltejs/adapter-static`) configured for static hosting/GitHub Pages-style base paths.
-- Google Identity Services for sign-in.
+- Google OpenID Connect (OIDC) for browser sign-in.
 - Legacy Google Apps Script/Sheet modules remain in the repository for rollback evidence, but normal
   review and deck/card management reads no longer import or call them.
 - Independently runnable FastAPI/PostgreSQL API under `apps/api/`; review plus English/Japanese
@@ -27,7 +27,7 @@ Last updated: 2026-11-18
 - `src/routes/search/+page.svelte`: authenticated multilingual keyword search plus an explicit
   English-only semantic mode with coverage and retry states; card navigation remains base-path aware.
 - `src/routes/Header.svelte`: base-path-aware primary navigation used by the shared layout.
-- `src/lib/auth.ts`: GIS exchange, memory-only app access, rotating refresh, cached display profile, cross-tab coordination and sign-out.
+- `src/lib/auth.ts`: OIDC callback and exchange, memory-only app access, rotating refresh, cached display profile, cross-tab coordination and sign-out.
 - `src/lib/api/client.ts`: authenticated FastAPI transport, bearer-header handling, response
   validation, and typed errors.
 - `src/lib/api/generated.ts`: checked-in TypeScript generated from FastAPI's checked-in OpenAPI
@@ -538,11 +538,13 @@ Google-bearer compatibility flag, cookie, CSRF token, refresh cache or scheduler
 
 ```mermaid
 sequenceDiagram
-    participant GIS as Google Identity Services
+    participant Google as Google OIDC
     participant Browser
     participant API as FastAPI
     participant DB as PostgreSQL
-    GIS-->>Browser: Credential callback (never persisted)
+    Browser->>Google: Top-level authorize redirect with state and nonce
+    Google-->>Browser: App root with ID token in fragment
+    Browser->>Browser: Consume attempt, clear fragment, validate state and nonce
     Browser->>API: POST /v1/auth/session {credential}
     API->>API: Verify Google signature/claims and principal
     API->>DB: Resolve user; create session and token hashes
@@ -609,8 +611,7 @@ sequenceDiagram
   retaining the exact body and Idempotency-Key. Other current-token 401s expire the session;
   stale old-token responses cannot expire new credentials or update a different owner's page.
   Terminal refresh contention is retryable without discarding the exact pending write.
-- Explicit sign-out attempts logout, clears local memory/refresh/profile and disables GIS auto
-  selection. It returns home; another tab stays on its current page with the signed-out-elsewhere
+- Explicit sign-out attempts logout, clears local memory/refresh/profile and returns home. Another tab stays on its current page with the signed-out-elsewhere
   bar. Pending answers remain. Only sign-out with pending answers warns first, including count
   and the same-account/different-account consequences; there is no general confirmation.
 - Account change means sign out then sign in, with no Switch account item. If an exchange arrives
@@ -654,7 +655,7 @@ sequenceDiagram
   probe fails with EvalError. Per Q6, do not add script `unsafe-inline`/`unsafe-eval` to make it work.
   SvelteKit supports hashed inline bootstrap in static meta output; runtime Ajv is the blocker.
   [The CSP follow-up](issues/issue-45-csp-followup.md) records prerequisites and required browser
-  checks. No style-src relaxation was added either; real GIS/CSP compatibility remains unverified.
+  checks. No style-src relaxation was added either; real OIDC/CSP compatibility remains unverified.
 - CSRF does not apply to this header-token design: there are no auth cookies or browser-automatic
   credentials, and CORS remains exact-origin with `allow_credentials=False`. A foreign page cannot
   read refresh storage or attach our Authorization/JSON requests without an allowed preflight.
@@ -662,7 +663,18 @@ sequenceDiagram
 - Strict cutover promotes API then matching Pages with a brief legacy-bearer 401 window; release
   only with no review/unsent legacy pending active. API and Pages roll back together. The machine
   smoke uses dedicated WIF identity and synthetic retained deck/history plus archived run cards;
-  live WIF, GIS, browser timing and release/rollback results are operator evidence, not local claims.
+  live WIF, OIDC, browser timing and release/rollback results are operator evidence, not local claims.
+
+The client stores one OIDC attempt in sessionStorage. It consumes that attempt and removes
+the callback fragment before exchanging the ID token. The client compares the token's nonce
+claim to the stored nonce. FastAPI continues to verify the token with
+`verify_oauth2_token` and enforce the allowlist. The API has no redirect attempt to bind to a
+nonce, so the exchange contract carries only the credential.
+
+`src/app.html` paints the branded launch shell in `#cad8e4` to match the manifest and theme
+color. Its inline styles hide the prerendered app while the first layout load restores
+the session. The callback exchange announces progress in the shell's live region.
+`+layout.svelte` removes the shell after mounting and focuses the main content.
 
 ## Static Hosting Notes
 
@@ -1017,7 +1029,7 @@ without a last-good copy, only a rejected 200 deletes the main entry. Cache fail
 the page result. Shell activation preserves the current guest cache and deletes obsolete owned
 cache names. These prefixes are origin-wide, not isolated by deployment base path.
 
-Non-GET, cross-origin, outside-base and `/v1/*` requests bypass the worker. Google GIS/fonts,
+Non-GET, cross-origin, outside-base and `/v1/*` requests bypass the worker. Google authorization and font requests,
 API responses, dotfiles (including `.nojekyll`), `robots.txt`, `_app/version.json` and the worker
 script are never cached by it. Unlisted non-navigation assets also pass through.
 
@@ -1032,7 +1044,15 @@ removes only owned caches and unregisters on activation, without intercepting fe
 `src/lib/auth.ts` distinguishes refresh fetch rejection from HTTP/validation failure. Rejection
 keeps `el_auth_refresh_v1` and cached profile, clears memory access, leaves `authSession` initializing
 and sets the boolean `authOffline` store. Online/focus and the existing 1000 ms watcher retry
-through single-flight refresh; auth fetch has no timeout. Success and normal auth-clear transitions
+through single-flight refresh. The 10-second auth deadline starts in the root layout load after
+the entry bundle loads. If startup finishes or hits the deadline while initializing with a stored
+refresh, it sets `authOffline` and retains the token. In-flight refresh can still complete after
+the deadline. A pending Google exchange is fenced at the deadline before any unsent session POST,
+and a late response cannot establish a session or replay reviews. The callback handler strips the
+fragment when it runs after the entry bundle loads. The inline launch shell has a separate 15-second
+bootstrap watchdog that stops the spinner and shows a static retry if hydration has yet to remove
+the shell. An outage after navigation to `accounts.google.com` shows the browser or provider page.
+Users return with Back or by reopening the app. Success and normal auth-clear transitions
 reset the flag. Layout load skips initialization when already offline; layout/review effects send
 protected routes and `/review` to home once per offline episode. Guest entry defaults
 `keepRefreshToken` to `authOffline`, clears the flag and preserves pending owner work; guest

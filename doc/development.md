@@ -103,7 +103,7 @@ Public SvelteKit/deployment configuration uses these variables:
 - `PUBLIC_API_BASE_URL`: FastAPI origin/base URL used by review and deck/card management. It is
   independent of the static frontend's `paths.base`; omit the trailing slash (a trailing slash is
   normalized).
-- `PUBLIC_GOOGLE_AUTH_CLIENT_ID`: Google Identity Services OAuth client ID.
+- `PUBLIC_GOOGLE_AUTH_CLIENT_ID`: Google OAuth web client ID for OIDC sign-in.
 - `PUBLIC_EMAIL_WHITE_LIST`: comma-separated allowlist used by the existing browser sign-in UX
   precheck and passed to the production API as `GOOGLE_ALLOWED_EMAILS`. The precheck can reject
   a sign-in locally; it cannot authorize a caller. The backend independently enforces its allowlist
@@ -207,7 +207,7 @@ bounds check.
 
 Release when no review is in progress and no old pending answer remains: publish the image,
 run the additive migration first, deploy the zero-traffic candidate, run machine smoke, promote
-API, immediately deploy Pages for the same commit, then manually verify real GIS sign-in,
+API, immediately deploy Pages for the same commit, then manually verify real OIDC sign-in,
 reload/refresh, assistant reply, one review, sign-out and account change if available. This is a
 strict cutover: old Pages gets 401 until the matching new Pages build is live/reloaded; there is
 no dual-bearer flag. Machine smoke does not replace the interactive Google check. Release is
@@ -300,9 +300,26 @@ API-backed agent run merely to validate YAML or shell syntax.
 - Icons use `@iconify/svelte`.
 - The codebase currently has some Chinese comments. Preserve them when they clarify existing behavior and match the nearby style for new comments.
 
+## Google OIDC sign-in
+
+Set the following values on the OAuth web client in Google Cloud Console. Match each
+redirect URI exactly, including its trailing slash.
+
+| Environment | Authorized JavaScript origin    | Authorized redirect URI                           |
+| ----------- | ------------------------------- | ------------------------------------------------- |
+| Production  | `https://josepht5566.github.io` | `https://josepht5566.github.io/english-learning/` |
+| Localhost   | `http://localhost:5173`         | `http://localhost:5173/`                          |
+| Local IPv4  | `http://127.0.0.1:5173`         | `http://127.0.0.1:5173/`                          |
+
+The shared sign-in button opens Google's OIDC authorization endpoint in the current tab.
+The app processes the returned fragment at its root. It loads no GIS script.
+`tests/browser/auth-fixture.ts` intercepts the authorize redirect and supplies a synthetic
+fragment to exercise the exchange against the browser test API. Run
+`npm run test:browser -- tests/browser/auth-session.spec.ts` for the redirect and launch
+coverage. Verify production sign-in separately in an installed standalone PWA on an iPhone.
+
 ## Known Local Setup Assumptions
 
-- Google Identity Services must be loaded in `src/app.html` for `window.google.accounts.id` to exist.
 - The legacy Sheet wrapper still documents the Apps Script `{ ok, result/error }` shape, but it has
   no ambient endpoint configuration and is not part of normal review or management navigation.
 - Root layout initializes app sessions before routing; startup refresh restores access from the rotating refresh key. See the [auth sequence](architecture.md#app-session-authentication-and-threat-model-45-2026-11-17).
@@ -453,7 +470,7 @@ recovery and guest exit restoration independently of the worker. The subpath var
 operator check, not added to CI. Part 2's `pwa-ui.spec.ts` independently covers the blue avatar
 dot, first menu action and one reload into the alternate worker, passive review focus/pending
 storage, real offline launch, silent online recovery and token-preserving saved guest practice.
-The offline home card replaces GIS and the signed-out invitation; the guest caption includes the
+The offline home card replaces the signed-out invitation; the guest caption includes the
 snapshot date only offline. Installed-app and real-device checks remain in `e2e-todo.md`.
 Prior phase handoffs report targeted Vitest and `npm run check`
 passes, and root/subpath builds; browser specs remain unrun in those handoffs. Final recorded
@@ -482,4 +499,4 @@ Release/rollback (maintainer operations; not performed by this documentation cha
    registrations may exist; roll forward with the disabled worker. Emergency user recovery is
    DevTools Application: Unregister, Clear site data, then uninstall the app.
 4. After a paired API+Pages release, reload installed windows. No API compatibility/version signal
-   is implemented. Real-origin install/GIS/offline/launcher checks remain in [e2e-todo](e2e-todo.md).
+   is implemented. Real-origin install/OIDC/offline/launcher checks remain in [e2e-todo](e2e-todo.md).

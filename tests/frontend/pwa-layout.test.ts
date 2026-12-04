@@ -1,9 +1,16 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { authOffline } from "$lib/stores/auth";
-const initializeSession = vi.hoisted(() => vi.fn());
+const { initializeSession, handleGoogleCallback } = vi.hoisted(() => ({
+  initializeSession: vi.fn(),
+  handleGoogleCallback: vi.fn(),
+}));
 vi.mock("$app/environment", () => ({ browser: true }));
 vi.mock("$app/paths", () => ({ base: "" }));
-vi.mock("$lib/auth", () => ({ initializeSession, getIsSignedIn: () => false }));
+vi.mock("$lib/auth", () => ({
+  initializeSession,
+  handleGoogleCallback,
+  getIsSignedIn: () => false,
+}));
 import { load } from "../../src/routes/+layout";
 
 beforeEach(() => {

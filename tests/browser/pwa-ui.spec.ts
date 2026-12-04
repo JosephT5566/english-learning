@@ -176,7 +176,9 @@ test("real offline launch shows the session card and online recovery silently re
     ),
   ).toBeVisible();
   await expect(page.getByText("We'll reconnect automatically.")).toHaveCount(0);
-  await expect(page.locator(".google-signin-container")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Sign in with Google" }),
+  ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: /Continue as guest/ }),
   ).toHaveCount(0);

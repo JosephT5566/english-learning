@@ -3,7 +3,7 @@ import {
   apiOrigin,
   authHook,
   fixtureUserId,
-  installMockGis,
+  installMockGoogleRedirect,
   pendingKey,
   profileKey,
   refreshKey,
@@ -93,6 +93,11 @@ test("reload restores the app session by rotating refresh without persisting Goo
   page,
 }) => {
   const requests: string[] = [];
+  let googleRequests = 0;
+  await page.route("https://accounts.google.com/**", (route) => {
+    googleRequests++;
+    return route.abort();
+  });
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/v1/auth/refresh")
       requests.push(request.method());
@@ -111,6 +116,7 @@ test("reload restores the app session by rotating refresh without persisting Goo
   expect(after).toMatch(/^elr_/);
   expect(after).not.toBe(before);
   expect(requests.length).toBeGreaterThanOrEqual(2);
+  expect(googleRequests).toBe(0);
   const storage = await page.evaluate(() => ({ ...localStorage }));
   expect(Object.values(storage).some((value) => value.startsWith("ela_"))).toBe(
     false,
@@ -162,7 +168,7 @@ test("two tabs refreshing at once stay signed in with one rotating family", asyn
 test("expired session shows the amber recovery bar and disables private writes", async ({
   page,
 }) => {
-  await installMockGis(page);
+  await installMockGoogleRedirect(page);
   await createPendingThenExpire(page);
   await expect(strip(page)).toContainText("1 answers are saved here");
   await expect(
@@ -180,7 +186,7 @@ test("expired session shows the amber recovery bar and disables private writes",
 test("Continue as guest keeps exact pending answers and profile with a non-dismissible Sign in to send bar", async ({
   page,
 }) => {
-  await installMockGis(page);
+  await installMockGoogleRedirect(page);
   const saved = await createPendingThenExpire(page);
   await chooseGuest(page);
   expect(
@@ -214,7 +220,7 @@ test("Continue as guest keeps exact pending answers and profile with a non-dismi
 test("same internal user signing back in from guest sends the exact pending command once", async ({
   page,
 }) => {
-  await installMockGis(page);
+  await installMockGoogleRedirect(page);
   const saved = await createPendingThenExpire(page);
   await chooseGuest(page);
   const before = saved.commands.length;
@@ -233,7 +239,7 @@ test("same internal user signing back in from guest sends the exact pending comm
 test("different internal user clears pending answers and reports the removed count", async ({
   page,
 }) => {
-  await installMockGis(page, "other-account");
+  await installMockGoogleRedirect(page, "other-account");
   const saved = await createPendingThenExpire(page);
   await chooseGuest(page);
   const before = saved.commands.length;
@@ -276,7 +282,11 @@ test("sign-out in another tab keeps the current page and offers explicit guest p
 test("allowlist rejection displays the rejected email and keeps the guest choice explicit", async ({
   page,
 }) => {
-  await installMockGis(page, "success", "not-allowed@example.invalid");
+  await installMockGoogleRedirect(
+    page,
+    "success",
+    "not-allowed@example.invalid",
+  );
   await page.goto("./");
   await page
     .getByRole("button", { name: "Sign in with Google", exact: true })
@@ -294,7 +304,7 @@ test("allowlist rejection displays the rejected email and keeps the guest choice
 test("guest header has Sign in and menu-only time remaining; Leave guest practice preserves pending", async ({
   page,
 }) => {
-  await installMockGis(page);
+  await installMockGoogleRedirect(page);
   const saved = await createPendingThenExpire(page);
   await chooseGuest(page);
   await expect(
@@ -417,27 +427,23 @@ test("sign-out warns only when pending answers exist and reports their count", a
   ).not.toBeNull();
 });
 
-test("mock Google script loads and GIS button exchanges once without persisting the credential", async ({
+test("Google redirect returns home and exchanges once without persisting the credential", async ({
   page,
 }) => {
-  await installMockGis(page);
+  await installMockGoogleRedirect(page);
   const exchanges: string[] = [];
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/v1/auth/session")
       exchanges.push(request.postData() ?? "");
   });
   await page.goto("./");
-  await expect
-    .poll(() =>
-      page.evaluate(() => Reflect.get(window, "__mockGisScriptLoaded")),
-    )
-    .toBe(true);
   await page
     .getByRole("button", { name: "Sign in with Google", exact: true })
     .click();
   await expect(
     page.getByRole("button", { name: /Account menu for/ }),
   ).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("");
   expect(exchanges).toHaveLength(1);
   const credential = JSON.parse(exchanges[0]).credential;
   expect(
@@ -451,4 +457,152 @@ test("mock Google script loads and GIS button exchanges once without persisting 
       (value) => value.includes("test-signature") || value.startsWith("ela_"),
     ),
   ).toBe(false);
+});
+
+for (const result of ["wrong-state", "cancelled"] as const) {
+  test(`Google callback handles ${result} and offers retry and guest practice`, async ({
+    page,
+  }) => {
+    let exchanges = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/v1/auth/session") exchanges++;
+    });
+    await installMockGoogleRedirect(
+      page,
+      "success",
+      "browser-test@example.com",
+      result,
+    );
+    await page.goto("./");
+    const signIn = page.getByRole("button", {
+      name: "Sign in with Google",
+      exact: true,
+    });
+    await signIn.click();
+    await expect(strip(page)).toContainText(
+      result === "cancelled"
+        ? "Sign-in was cancelled."
+        : "Sign-in did not finish.",
+    );
+    expect(new URL(page.url()).hash).toBe("");
+    expect(exchanges).toBe(0);
+    await expect(signIn).toBeEnabled();
+    await expect(
+      page.locator("main").getByRole("button", { name: "Continue as guest" }),
+    ).toBeEnabled();
+  });
+}
+
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test.describe(`startup at 390px with reduced motion ${reducedMotion}`, () => {
+    test.use({ viewport: { width: 390, height: 844 }, reducedMotion });
+
+    test("shows the launch page until the first refresh completes", async ({
+      page,
+    }, testInfo) => {
+      await seedSignedIn(page);
+      let releaseRefresh!: () => void;
+      const pendingRefresh = new Promise<void>((resolve) => {
+        releaseRefresh = resolve;
+      });
+      await page.route("**/v1/auth/refresh", async (route) => {
+        await pendingRefresh;
+        await route.continue();
+      });
+      const launch = page.locator("#startup-launch");
+      try {
+        const refresh = page.waitForRequest("**/v1/auth/refresh");
+        await page.goto("./", { waitUntil: "commit" });
+        await expect(launch).toBeVisible();
+        await expect(launch.getByText("Preparing…")).toBeVisible();
+        await expect(page.locator("header")).toBeHidden();
+        await expect(page.getByText("Continue as guest")).toBeHidden();
+        await expect(page.getByText("Sign in with Google")).toBeHidden();
+        await expect(launch.locator(".startup-ring")).toHaveCSS(
+          "animation-name",
+          reducedMotion === "reduce" ? "none" : "startup-spin",
+        );
+        if (reducedMotion === "reduce")
+          await expect(launch.locator(".startup-ring")).toHaveCSS(
+            "border-bottom-color",
+            "rgb(49, 95, 137)",
+          );
+        await refresh;
+        await testInfo.attach("launch-390px", {
+          body: await launch.screenshot(),
+          contentType: "image/png",
+        });
+      } finally {
+        releaseRefresh();
+      }
+      await expect(launch).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: /Account menu for/ }),
+      ).toBeVisible();
+      await page.getByRole("link", { name: "Browse decks" }).click();
+      await expect(page).toHaveURL(/\/decks\?language=en$/);
+      await expect(launch).toHaveCount(0);
+    });
+  });
+}
+
+test("a signed-out startup reveals the Google button and guest CTA", async ({
+  page,
+}) => {
+  await page.goto("./");
+  await expect(page.locator("#startup-launch")).toHaveCount(0);
+  await expect(
+    page.locator("main").getByRole("button", { name: "Sign in with Google" }),
+  ).toBeVisible();
+  await expect(
+    page.locator("main").getByRole("button", { name: "Continue as guest" }),
+  ).toBeVisible();
+});
+
+test("failed entry import leaves a keyboard-accessible startup retry", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.route("https://fonts.googleapis.com/**", (route) => route.abort());
+  await page.route("**/_app/immutable/entry/*.js", (route) => route.abort());
+  await page.goto("./");
+  const shell = page.locator("#startup-launch");
+  await expect(shell.getByText("Preparing…")).toBeVisible();
+  await expect(page.locator("#startup-app")).toBeHidden();
+  await page.clock.fastForward(15_000);
+  await expect(shell.getByText("Couldn't start the app.")).toBeVisible();
+  await expect(shell.locator(".startup-indicator")).toBeHidden();
+  await expect(page.locator("#startup-app")).toBeHidden();
+  await page.keyboard.press("Tab");
+  await expect(shell.getByRole("button", { name: "Try again" })).toBeFocused();
+  await Promise.all([page.waitForEvent("load"), page.keyboard.press("Enter")]);
+  await expect(shell.getByText("Preparing…")).toBeVisible();
+});
+
+test("startup explains that JavaScript is required when disabled", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({
+    javaScriptEnabled: false,
+    baseURL,
+  });
+  try {
+    const page = await context.newPage();
+    await page.route("https://fonts.googleapis.com/**", (route) =>
+      route.abort(),
+    );
+    await page.goto("./");
+    const shell = page.locator("#startup-launch");
+    // Playwright's text matchers skip <noscript>; innerText is what the user sees.
+    await expect
+      .poll(() =>
+        shell.evaluate((element) => (element as HTMLElement).innerText),
+      )
+      .toContain("JavaScript is required to use English Learning.");
+    await expect(shell.locator(".startup-indicator")).toBeHidden();
+    await expect(page.locator("#startup-app")).toBeHidden();
+  } finally {
+    await context.close();
+  }
 });

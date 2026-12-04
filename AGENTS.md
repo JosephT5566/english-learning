@@ -2,7 +2,7 @@
 
 ## Repository context
 
-This repository is a multilingual learning app with a SvelteKit static frontend and a Python FastAPI API under `apps/api/`. Google Identity Services provides browser sign-in; the backend verifies identity and enforces ownership. PostgreSQL is the writable source of truth for English review and shared English/Japanese deck and card management.
+This repository is a multilingual learning app with a SvelteKit static frontend and a Python FastAPI API under `apps/api/`. Google OpenID Connect (OIDC) provides browser sign-in; the backend verifies identity and enforces ownership. PostgreSQL is the writable source of truth for English review and shared English/Japanese deck and card management.
 
 Google Apps Script and Google Sheets are legacy migration and rollback context. Normal review and management flows use FastAPI/PostgreSQL without an Apps Script fallback or dual writes.
 
@@ -37,7 +37,7 @@ Do not relax acceptance criteria or test assertions. A new test must fail on the
 Maintainer approval is required before changing any of the following:
 
 - `.github/workflows/`
-- Google Identity Services, or backend auth and ownership contracts
+- Google OIDC sign-in or backend auth and ownership contracts
 - `apps/api/migrations/`
 - `PUBLIC_*` environment handling
 - `paths.base`, `BASE_PATH`, or other static deployment path behavior
@@ -60,7 +60,7 @@ verification. Other roles use it only when explicitly requested or the plugin is
 - Keep changes scoped to the requested behavior or active acceptance criteria. Do not rework unrelated Svelte starter code unless it blocks the task.
 - State important assumptions and preserve existing contracts unless the task explicitly changes them.
 - Prefer existing project patterns: Svelte 5 runes in newer components, Svelte stores for shared review/auth state, Tailwind utility classes for styling, and `$lib` imports.
-- Treat Google Identity Services and the FastAPI API as integration contracts. Update `doc/architecture.md` and `doc/decisions.md` when changing auth or API request/response contracts. Preserve legacy Apps Script and Sheet contracts when working on migration or rollback artifacts.
+- Treat Google OIDC sign-in and the FastAPI API as integration contracts. Update `doc/architecture.md` and `doc/decisions.md` when changing auth or API request/response contracts. Preserve legacy Apps Script and Sheet contracts when working on migration or rollback artifacts.
 - Preserve static deployment compatibility. This project uses `@sveltejs/adapter-static`, `paths.base`, and `$app/paths.resolve()` for GitHub Pages-style subpaths.
 - Enforce identity, ownership, validation, and state transitions on the backend. Use database constraints and explicit transactions for important invariants.
 - Avoid microservices, queues, caches, vector databases, or Kubernetes without a demonstrated requirement.
