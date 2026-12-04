@@ -811,6 +811,48 @@ describe("SwipeCards page turn", () => {
     expect(cardEl).toHaveFocus();
   });
 
+  it("does not pull focus back when the user moved elsewhere during the turn", async () => {
+    let finish = () => {};
+    pageTurnMocks.playPageTurn.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const { cardEl, revealButton } = setup();
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    await fireEvent.click(revealButton);
+    await waitFor(() =>
+      expect(pageTurnMocks.playPageTurn).toHaveBeenCalledOnce(),
+    );
+    outside.focus();
+    finish();
+    await screen.findByRole("button", { name: "Knew it" });
+    expect(cardEl).toHaveAttribute("data-reveal", "page-turn");
+    expect(outside).toHaveFocus();
+    outside.remove();
+  });
+
+  it("aborts the running turn on unmount", async () => {
+    pageTurnMocks.playPageTurn.mockImplementation(
+      (_canvas, _snapshot, options: { signal: AbortSignal }) =>
+        new Promise<void>((_, reject) => {
+          options.signal.addEventListener("abort", () =>
+            reject(options.signal.reason),
+          );
+        }),
+    );
+    const { revealButton, unmount } = setup();
+    await fireEvent.click(revealButton);
+    await waitFor(() =>
+      expect(pageTurnMocks.playPageTurn).toHaveBeenCalledOnce(),
+    );
+    const signal = pageTurnMocks.playPageTurn.mock.calls[0][2].signal;
+    expect(signal.aborted).toBe(false);
+    unmount();
+    expect(signal.aborted).toBe(true);
+  });
+
   it.each(["snapshotFace", "playPageTurn"] as const)(
     "reveals instantly when %s rejects",
     async (step) => {

@@ -74,6 +74,7 @@
 	let isTopCardBack = $state(false);
 	let turning = $state(false);
 	let turnController: AbortController | undefined;
+	const PREPARE_TIMEOUT_MS = 5000;
 	let isClickAndSwiping = $state(false);
 	let currentWordIndex = $state(0);
 	let currentWord = $derived(wordList[currentWordIndex] ?? null);
@@ -194,6 +195,44 @@
 		}
 	}
 
+	function releaseCanvas(canvas: HTMLCanvasElement) {
+		canvas.remove();
+		try {
+			canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+		} catch {
+			// The context is already gone.
+		}
+	}
+
+	function within<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+		return new Promise<T>((resolve, reject) => {
+			const timer = setTimeout(
+				() => reject(new Error('Reveal preparation timed out')),
+				PREPARE_TIMEOUT_MS,
+			);
+			signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+			work.then(resolve, reject).finally(() => clearTimeout(timer));
+		});
+	}
+
+	function overflowCue(node: HTMLElement) {
+		const update = () =>
+			node.classList.toggle('has-more', node.scrollHeight - node.scrollTop - node.clientHeight > 4);
+		const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(update);
+		const mutation = new MutationObserver(update);
+		node.addEventListener('scroll', update, { passive: true });
+		resize?.observe(node);
+		mutation.observe(node, { childList: true, subtree: true, characterData: true });
+		update();
+		return {
+			destroy() {
+				node.removeEventListener('scroll', update);
+				resize?.disconnect();
+				mutation.disconnect();
+			},
+		};
+	}
+
 	onDestroy(() => turnController?.abort());
 
 	async function reveal(el = topCardEl()) {
@@ -223,14 +262,14 @@
 			}
 
 			try {
-				const [{ snapshotFace }, { playPageTurn }] = await Promise.all([
-					import('$lib/review/rasterize'),
-					import('$lib/review/page-curl'),
-				]);
+				const [{ snapshotFace }, { playPageTurn }] = await within(
+					Promise.all([import('$lib/review/rasterize'), import('$lib/review/page-curl')]),
+					signal,
+				);
 				checkActiveCard();
 				const front = el.querySelector<HTMLElement>('.card-front');
 				if (!front) throw new Error('Missing review card front');
-				const snapshot = await snapshotFace(front);
+				const snapshot = await within(snapshotFace(front), signal);
 				checkActiveCard();
 
 				el.classList.add('is-back');
@@ -247,7 +286,7 @@
 			} catch {
 				method = 'instant';
 			} finally {
-				canvas.remove();
+				releaseCanvas(canvas);
 				delete el.dataset.turning;
 				turnController = undefined;
 				turning = false;
@@ -255,15 +294,24 @@
 			if (signal.aborted) return;
 		}
 
+		if (el !== topCardEl() || word?.id !== currentWord?.id) {
+			if (!s.isBack) el.classList.remove('is-back');
+			return;
+		}
 		el.dataset.reveal = method;
 		s.isBack = true;
 		el.classList.add('is-back');
-		if (el !== topCardEl() || word?.id !== currentWord?.id) return;
 		isTopCardBack = true;
 		announcement = `Answer revealed for ${word?.term ?? 'this card'}. Choose how well you remembered it.`;
 
 		await tick();
-		if (el === topCardEl()) el.focus();
+		const focused = document.activeElement;
+		if (
+			el === topCardEl() &&
+			(!focused || focused === document.body || focused === el || el.contains(focused))
+		) {
+			el.focus();
+		}
 	}
 
 	function handleCardKeydown(event: KeyboardEvent, index: number) {
@@ -417,7 +465,13 @@
 			if (!s.dragging) return;
 			s.dragging = false;
 			if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
-			if (answerDisabled || !canAnswerCard(el === topCardEl(), s.isBack, isClickAndSwiping)) {
+			const selection = window.getSelection();
+			if (
+				answerDisabled ||
+				!canAnswerCard(el === topCardEl(), s.isBack, isClickAndSwiping) ||
+				// A text selection that began during the drag belongs to the browser, not to a rating.
+				(selection && !selection.isCollapsed && el.contains(selection.anchorNode))
+			) {
 				snapBack();
 				return;
 			}
@@ -742,6 +796,7 @@
 						<div
 							id={contextual ? `review-face-${i}-front` : undefined}
 							class="card-face card-front bg-white p-2 pb-10"
+							use:overflowCue
 						>
 							{#if !contextual}{@render labels(f)}{/if}
 							{#if faces}
@@ -768,6 +823,7 @@
 						<div
 							id={contextual ? `review-face-${i}-back` : undefined}
 							class="card-face card-back bg-slate-300 px-4 py-10"
+							use:overflowCue
 							class:dated-contextual-back={contextual && b.lessonDate}
 						>
 							{#if b.supplementary}
@@ -834,7 +890,7 @@
 								</div>
 							{/snippet}
 							{#if contextual && b.lessonDate}
-								<div class="back-content">{@render backContent()}</div>
+								<div class="back-content" use:overflowCue>{@render backContent()}</div>
 							{:else}
 								{@render backContent()}
 							{/if}
@@ -1003,6 +1059,37 @@
 	.card-face,
 	.back-content {
 		touch-action: pan-y;
+	}
+
+	/* Show a soft fade only while more content is scrolled out below. */
+	.card-front {
+		--cue-bg: #fff;
+	}
+	.card-back {
+		--cue-bg: #cbd5e1;
+	}
+	.card-front:global(.has-more)::after,
+	.back-content:global(.has-more)::after,
+	.card-back:global(.has-more)::after {
+		content: '';
+		position: sticky;
+		bottom: 0;
+		display: block;
+		flex: 0 0 auto;
+		width: 100%;
+		height: 28px;
+		margin-top: -28px;
+		pointer-events: none;
+		background: linear-gradient(to bottom, transparent, var(--cue-bg));
+	}
+
+	.dated-contextual-back:global(.has-more)::after {
+		display: none;
+	}
+
+	:global(.swipe--card[data-turning]) .card-face {
+		pointer-events: none;
+		user-select: none;
 	}
 
 	.card-front .q {
