@@ -458,7 +458,7 @@ test("offline public round uses saved snapshot and retains a signed-in session",
     const active = page.locator('.swipe--card[aria-hidden="false"]');
     await expect(async () => {
       await active.press("Enter");
-      await expect(active).toHaveAttribute("aria-expanded", "true", {
+      await expect(active).toHaveAttribute("data-reveal", /.+/, {
         timeout: 100,
       });
     }).toPass({ intervals: [200], timeout: 15000 });
@@ -538,7 +538,7 @@ test("page strict rejection restores the last good snapshot for offline practice
     const active = page.locator('.swipe--card[aria-hidden="false"]');
     await expect(async () => {
       await active.press("Enter");
-      await expect(active).toHaveAttribute("aria-expanded", "true", {
+      await expect(active).toHaveAttribute("data-reveal", /.+/, {
         timeout: 100,
       });
     }).toPass({ intervals: [200], timeout: 15000 });

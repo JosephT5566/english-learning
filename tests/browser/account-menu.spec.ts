@@ -124,8 +124,8 @@ test("explicit sign out returns home and requires a new guest selection", async 
   ).toBeNull();
 });
 
-for (const flipped of [false, true]) {
-  test(`sign-in dialog Escape restores account focus without changing ${flipped ? "back" : "front"} review card`, async ({
+for (const revealed of [false, true]) {
+  test(`sign-in dialog Escape restores account focus without changing ${revealed ? "back" : "front"} review card`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 800 });
@@ -140,8 +140,11 @@ for (const flipped of [false, true]) {
       .click();
     const active = page.locator('.swipe--card[aria-hidden="false"]');
     await expect(active).toBeVisible();
-    if (flipped) await active.click();
-    await expect(active).toHaveAttribute("aria-expanded", String(flipped));
+    if (revealed) await page.locator("#reveal-meaning").click();
+    const expectedCardState = active.and(
+      page.locator(revealed ? "[data-reveal]" : ":not([data-reveal])"),
+    );
+    await expect(expectedCardState).toBeVisible();
     const textBefore = await active.innerText();
     const requestsBefore = apiRequests;
     const account = page.getByRole("button", { name: "Guest account menu" });
@@ -162,13 +165,13 @@ for (const flipped of [false, true]) {
     ])
       await page.keyboard.press(key);
     await expect(dialog).toBeVisible();
-    await expect(active).toHaveAttribute("aria-expanded", String(flipped));
+    await expect(expectedCardState).toBeVisible();
     expect(await active.innerText()).toBe(textBefore);
     await dialog.getByRole("button", { name: "Close", exact: true }).focus();
     await page.keyboard.press("Escape");
     await expect(dialog).not.toBeVisible();
     await expect(account).toBeFocused();
-    await expect(active).toHaveAttribute("aria-expanded", String(flipped));
+    await expect(expectedCardState).toBeVisible();
     expect(await active.innerText()).toBe(textBefore);
     expect(apiRequests).toBe(requestsBefore);
   });
