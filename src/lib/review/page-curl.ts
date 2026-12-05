@@ -4,10 +4,21 @@ export const PAGE_TURN = {
   durationMs: 1100,
   cameraDistanceFactor: 1.9,
   lag: 0.46,
+  lagWeightX: 0.6,
+  lagWeightY: 0.4,
   belly: 1.0,
   shadow: 0.38,
   highlight: 0.18,
 } as const;
+
+// Normalized coordinates run from left to right and from top to bottom.
+export function pageTurnVertexDelay(nx: number, nyFromTop: number) {
+  const x = Math.min(1, Math.max(0, nx));
+  const y = Math.min(1, Math.max(0, nyFromTop));
+  return (
+    ((1 - x) * PAGE_TURN.lagWeightX + y * PAGE_TURN.lagWeightY) * PAGE_TURN.lag
+  );
+}
 
 export function pageTurnProgress(t: number, direction: "forward" | "reverse") {
   const clamped = Math.min(1, Math.max(0, t));
@@ -27,9 +38,11 @@ void main() {
   float hinge = -0.5 * w;
   float rel = p.x - hinge;
   float lag = ${PAGE_TURN.lag.toFixed(2)};
-  // Right edge leads so the sheet bends instead of spinning as a rigid card.
+  // The top-right corner leads as the sheet peels diagonally around the left hinge.
   float nx = clamp((p.x / w) + 0.5, 0.0, 1.0);
-  float local = clamp((uProgress - (1.0 - nx) * lag) / (1.0 - lag), 0.0, 1.0);
+  float nyFromTop = clamp(0.5 - (p.y / max(uSize.y, 1.0)), 0.0, 1.0);
+  float delay = ((1.0 - nx) * ${PAGE_TURN.lagWeightX.toFixed(2)} + nyFromTop * ${PAGE_TURN.lagWeightY.toFixed(2)}) * lag;
+  float local = clamp((uProgress - delay) / (1.0 - lag), 0.0, 1.0);
   local = local * local * (3.0 - 2.0 * local);
   float angle = local * 3.14159265;
   float belly = sin(angle) * rel * (1.0 - rel / max(w, 1.0)) * ${PAGE_TURN.belly.toFixed(2)};
@@ -108,7 +121,7 @@ export async function playPageTurn(
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.minFilter = THREE.LinearFilter;
     texture.generateMipmaps = false;
-    geometry = new THREE.PlaneGeometry(width, height, 80, 8);
+    geometry = new THREE.PlaneGeometry(width, height, 80, 32);
 
     const progress = { value: 0 };
     material = new THREE.ShaderMaterial({

@@ -257,9 +257,10 @@ on the focused card flips it in either direction. Ratings and swipe gestures are
 available on the answer face after the turn. Visible controls carry their own labels,
 with instructions available to screen readers.
 
-Owned review plays a paper turn in either direction in about 1.1 seconds. Guest review
-uses a CSS flip. Reduced motion switches faces immediately in either mode. Owned
-review also switches immediately when WebGL or the animation is unavailable.
+Owned review plays a paper turn in either direction in about 1.1 seconds. The forward
+turn peels from the top-right corner. Guest review uses a CSS flip. Reduced motion
+switches faces immediately in either mode. Owned review also switches immediately
+when WebGL or the animation is unavailable.
 
 Owned contextual fronts use labelled A/B dialogue bubbles or left-aligned sentences,
 with bold targets and muted AI attribution. The back puts the English term above the

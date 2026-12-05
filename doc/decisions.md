@@ -1317,3 +1317,8 @@ blocks repeated flips, ratings, rating shortcuts, and swipes.
 | Shadow          | 0.22                  | 0.38                            |
 | Highlight       | 0.10                  | 0.18                            |
 | Easing          | Quadratic ease-in-out | Cubic ease-out, `1 - (1 - t)^3` |
+
+The 2026-12-05 follow-up starts the peel at the top-right corner and spreads it
+diagonally toward the bottom-left. The delay weights distance from the right edge
+by 0.60 and distance from the top by 0.40. The mesh uses 32 vertical segments
+instead of 8 to smooth the diagonal bend. In reverse, the top-right corner lands last.
