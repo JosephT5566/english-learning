@@ -1294,3 +1294,25 @@ while signed in. Guest practice answers still exist only for the current practic
 
 This supersedes the 2026-11-17 #45 decision to submit pending answers after same-account
 sign-in and removes the guest status bar that advertised that behavior. Refs #137 and #45.
+
+## 2026-12-05: Two-way review card reveal (#136)
+
+Two-way reveal supersedes #129's one-way reveal. Before rating, select **Show question**
+or press Enter or Space on the focused card to return to the question. There is no
+flip-back gesture. Flip-back remains available when `answerDisabled` is set, including
+after session expiry. The first reveal's frozen contextual snapshot stays with the card.
+
+Owned review plays the paper curl forward to reveal the answer and in reverse to show
+the question. Guest review uses the CSS flip in both directions. Reduced motion or
+an animation failure switches faces immediately. While `turning` is true, the card
+blocks repeated flips, ratings, rating shortcuts, and swipes.
+
+| Parameter       | Previous              | #136                            |
+| --------------- | --------------------- | ------------------------------- |
+| Duration        | 900 ms                | 1100 ms                         |
+| Camera distance | `width * 2.6`         | `width * 1.9`                   |
+| Lag             | 0.34                  | 0.46                            |
+| Belly           | 0.62                  | 1.00                            |
+| Shadow          | 0.22                  | 0.38                            |
+| Highlight       | 0.10                  | 0.18                            |
+| Easing          | Quadratic ease-in-out | Cubic ease-out, `1 - (1 - t)^3` |

@@ -1041,7 +1041,7 @@ describe("SwipeCards page turn", () => {
     );
     expect(pageTurnMocks.playPageTurn).toHaveBeenCalledWith(
       canvas,
-      pageTurnMocks.snapshotFace.mock.results[0].value,
+      await pageTurnMocks.snapshotFace.mock.results[0].value,
       expect.objectContaining({
         width: cardEl.clientWidth,
         height: cardEl.clientHeight,
