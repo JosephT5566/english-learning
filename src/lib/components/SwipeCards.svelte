@@ -78,6 +78,9 @@
 	let isClickAndSwiping = $state(false);
 	let currentWordIndex = $state(0);
 	let currentWord = $derived(wordList[currentWordIndex] ?? null);
+	// Primitive keys: a refreshed word object with the same id keeps its DOM node and face.
+	const currentCardKey = $derived(currentWord ? `${currentWord.id ?? 'no-id'}-${currentWordIndex}` : '');
+	const cardKeys = $derived(wordList.map((c, i) => `${c.id ?? 'no-id'}-${i}`).join('|'));
 	let isEnded = $derived(currentWordIndex >= wordList.length);
 	const hasCards = $derived(wordList.length > 0);
 	let modalOpen = $state(false);
@@ -233,17 +236,44 @@
 		};
 	}
 
+	$effect.pre(() => {
+		// A different card starts on its question face.
+		void currentCardKey;
+		turnController?.abort();
+		isTopCardBack = false;
+	});
+
 	onDestroy(() => turnController?.abort());
 
-	async function reveal(el = topCardEl()) {
+	function reveal(el = topCardEl()) {
+		return flipCard(el, 'forward');
+	}
+
+	function unreveal(el = topCardEl()) {
+		return flipCard(el, 'reverse');
+	}
+
+	async function flipCard(el: HTMLElement | null, direction: 'forward' | 'reverse') {
+		const showingAnswer = direction === 'forward';
 		const s = el ? scratch.get(el) : undefined;
-		if (!el || !s || s.isBack || el !== topCardEl() || isClickAndSwiping || turning) return;
+		if (
+			!el ||
+			!s ||
+			s.isBack === showingAnswer ||
+			el !== topCardEl() ||
+			isClickAndSwiping ||
+			turning ||
+			s.dragging
+		) {
+			return;
+		}
 
 		const word = currentWord;
-		if (contextual && word && !hasFlipped(word.id)) {
+		if (showingAnswer && contextual && word && !hasFlipped(word.id)) {
 			revealed.set(word.id, cardContext(word.id));
 		}
 
+		const showQuestion = !showingAnswer ? root?.querySelector('#show-question') : null;
 		const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 		let method = reduced || pageTurn ? 'instant' : 'css';
 		const canvas = pageTurn && !reduced ? revealCanvas() : null;
@@ -257,7 +287,7 @@
 			function checkActiveCard() {
 				signal.throwIfAborted();
 				if (el !== topCardEl() || word?.id !== currentWord?.id) {
-					throw new Error('The review card changed during reveal');
+					throw new Error('The review card changed during the page turn');
 				}
 			}
 
@@ -272,7 +302,7 @@
 				const snapshot = await within(snapshotFace(front), signal);
 				checkActiveCard();
 
-				el.classList.add('is-back');
+				if (showingAnswer) el.classList.add('is-back');
 				canvas.className = 'page-turn-canvas';
 				canvas.setAttribute('aria-hidden', 'true');
 				el.append(canvas);
@@ -280,6 +310,7 @@
 					width: el.clientWidth,
 					height: el.clientHeight,
 					signal,
+					direction,
 				});
 				checkActiveCard();
 				method = 'page-turn';
@@ -299,16 +330,23 @@
 			return;
 		}
 		el.dataset.reveal = method;
-		s.isBack = true;
-		el.classList.add('is-back');
-		isTopCardBack = true;
-		announcement = `Answer revealed for ${word?.term ?? 'this card'}. Choose how well you remembered it.`;
+		el.classList.toggle('is-back', showingAnswer);
+		s.isBack = showingAnswer;
+		isTopCardBack = showingAnswer;
+		if (!showingAnswer) modalOpen = false;
+		announcement = showingAnswer
+			? `Answer revealed for ${word?.term ?? 'this card'}. Choose how well you remembered it.`
+			: `Question shown again for ${word?.term ?? 'this card'}.`;
 
 		await tick();
 		const focused = document.activeElement;
 		if (
 			el === topCardEl() &&
-			(!focused || focused === document.body || focused === el || el.contains(focused))
+			(!focused ||
+				focused === document.body ||
+				focused === el ||
+				focused === showQuestion ||
+				el.contains(focused))
 		) {
 			el.focus();
 		}
@@ -320,9 +358,10 @@
 		if (!(el instanceof HTMLElement)) return;
 
 		if (event.key === 'Enter' || event.key === ' ') {
-			if (!isTopCardBack && event.target === el) {
+			if (event.target === el) {
 				event.preventDefault();
-				void reveal(el);
+				if (isTopCardBack) void unreveal(el);
+				else void reveal(el);
 			}
 			return;
 		}
@@ -363,7 +402,10 @@
 		function onDown(e: PointerEvent) {
 			const s = scratch.get(el)!;
 			if (s.down || e.button !== 0) return;
-			if (answerDisabled || !canAnswerCard(el === topCardEl(), s.isBack, isClickAndSwiping)) {
+			if (
+				answerDisabled ||
+				!canAnswerCard(el === topCardEl(), s.isBack, isClickAndSwiping || turning)
+			) {
 				return;
 			}
 
@@ -383,7 +425,7 @@
 				const selection = window.getSelection();
 				if (
 					answerDisabled ||
-					!canAnswerCard(el === topCardEl(), s.isBack, isClickAndSwiping) ||
+					!canAnswerCard(el === topCardEl(), s.isBack, isClickAndSwiping || turning) ||
 					(selection && !selection.isCollapsed) ||
 					(Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx))
 				) {
@@ -468,7 +510,7 @@
 			const selection = window.getSelection();
 			if (
 				answerDisabled ||
-				!canAnswerCard(el === topCardEl(), s.isBack, isClickAndSwiping) ||
+				!canAnswerCard(el === topCardEl(), s.isBack, isClickAndSwiping || turning) ||
 				// A text selection that began during the drag belongs to the browser, not to a rating.
 				(selection && !selection.isCollapsed && el.contains(selection.anchorNode))
 			) {
@@ -531,7 +573,13 @@
 	) {
 		const el = topCardEl();
 		const s = el ? scratch.get(el) : undefined;
-		if (answerDisabled || !el || !s || s.dragging || !canAnswerCard(true, s.isBack, isClickAndSwiping)) {
+		if (
+			answerDisabled ||
+			!el ||
+			!s ||
+			s.dragging ||
+			!canAnswerCard(true, s.isBack, isClickAndSwiping || turning)
+		) {
 			return;
 		}
 
@@ -684,6 +732,8 @@
 		if (!cardsWrap) {
 			return;
 		}
+		// Re-attach drag handling when a card node is replaced.
+		void cardKeys;
 
 		const els = Array.from(cardsWrap.querySelectorAll<HTMLElement>('.swipe--card'));
 		const cleanups = els.map((el) => attachDrag(el));
@@ -726,7 +776,7 @@
 	{:else}
 		<div class="review-guidance sr-only" id="review-guidance">
 			{isTopCardBack
-				? 'Choose how well you remembered it with the rating buttons, keys 1 through 4, or a swipe.'
+				? 'Choose how well you remembered it with the rating buttons, keys 1 through 4, or a swipe. To see the question again, use the Show question button, or press Enter or Space on the card.'
 				: 'Reveal the answer with the Reveal meaning button, or press Enter or Space on the card.'}
 		</div>
 
@@ -785,7 +835,7 @@
 					aria-label={`${isTopCardBack && i === currentWordIndex ? 'Answer' : 'Question'} card for ${f.title}`}
 					aria-describedby={i === currentWordIndex ? description : undefined}
 					aria-keyshortcuts={i === currentWordIndex
-						? isTopCardBack ? '1 2 3 4' : 'Enter Space'
+						? isTopCardBack ? 'Enter Space 1 2 3 4' : 'Enter Space'
 						: undefined}
 					aria-hidden={i !== currentWordIndex}
 					onkeydown={(event) => handleCardKeydown(event, i)}
@@ -912,7 +962,7 @@
 						id={option.decision.replace('_', '-')}
 						class:positive={option.isYes}
 						onclick={() => programmaticSwipe(option.isYes, option.decision, true)}
-						disabled={answerDisabled || isClickAndSwiping}
+						disabled={answerDisabled || isClickAndSwiping || turning}
 						aria-label={option.label}
 					>
 						<Icon icon={option.icon} width="26px" height="26px" aria-hidden="true" />
@@ -920,6 +970,14 @@
 						<kbd>{option.shortcut}</kbd>
 					</button>
 				{/each}
+				<button
+					type="button"
+					id="show-question"
+					disabled={isClickAndSwiping || turning}
+					onclick={() => void unreveal()}
+				>
+					Show question
+				</button>
 			{:else}
 				<button
 					type="button"
@@ -1235,11 +1293,15 @@
 			background-color 150ms ease,
 			border-color 150ms ease;
 	}
-	.swipe--buttons #reveal-meaning {
+	.swipe--buttons #reveal-meaning,
+	.swipe--buttons #show-question {
 		grid-column: 1 / -1;
 		border-color: #bfdbfe;
 		background: #eff6ff;
 		color: #1e40af;
+	}
+	.swipe--buttons #show-question {
+		min-height: 44px;
 	}
 	.swipe--buttons button.positive {
 		border-color: #a7f3d0;

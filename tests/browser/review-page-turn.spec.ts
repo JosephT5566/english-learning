@@ -15,7 +15,7 @@ test.use({
 
 const topCard = '.swipe--card[aria-hidden="false"]';
 const canvas = "canvas.page-turn-canvas";
-const ratings = ".swipe--buttons button:not(#reveal-meaning)";
+const ratings = ".swipe--buttons button:not(#reveal-meaning, #show-question)";
 const threeMarker = "THREE.WebGLRenderer:";
 
 function trackThree(page: Page) {
@@ -122,8 +122,56 @@ test("owned reveal fetches Three.js after Reveal and unlocks ratings after the p
   ).toBeVisible();
 });
 
+test("owned reverse curl restores the question by button and Enter before rating", async ({
+  page,
+}) => {
+  await openOwnedReview(page);
+  const active = page.locator(topCard);
+  const overlay = active.locator(canvas);
+  const reveal = page.locator("#reveal-meaning");
+  const showQuestion = page.locator("#show-question");
+
+  async function revealAnswer() {
+    await reveal.click();
+    await expectRatings(page);
+    await expect(active).toHaveAttribute("data-reveal", "page-turn");
+    await expect(overlay).toHaveCount(0);
+  }
+
+  async function expectReverseTurn() {
+    const turning = page.locator(`${topCard}.is-back[data-turning="true"]`);
+    await expect(turning.locator(canvas)).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    await expect(page.locator(`${ratings}:enabled`)).toHaveCount(0);
+    await expect(reveal).toBeEnabled();
+    await expect(active).not.toHaveClass(/\bis-back\b/);
+    await expect(active).not.toHaveAttribute("data-turning", "true");
+    await expect(active).toHaveAttribute("data-reveal", "page-turn");
+    await expect(overlay).toHaveCount(0);
+    await expect(active.locator(".card-front strong")).toBeVisible();
+    await expect(active).toHaveAccessibleName("Question card for resilient");
+    await expect(page.locator(ratings)).toHaveCount(0);
+    await expect(showQuestion).toHaveCount(0);
+  }
+
+  await revealAnswer();
+  await showQuestion.click();
+  await expectReverseTurn();
+  await revealAnswer();
+  await expect(active).toBeFocused();
+  await active.press("Enter");
+  await expectReverseTurn();
+  await revealAnswer();
+  await active.press("4");
+  await expect(
+    page.getByRole("button", { name: "Submit Results" }),
+  ).toBeVisible();
+});
+
 for (const fallback of ["reduced motion", "no WebGL"]) {
-  test(`owned reveal is instant with ${fallback} and skips Three.js`, async ({
+  test(`owned flips are instant in both directions with ${fallback} and skip Three.js`, async ({
     page,
   }) => {
     const three = trackThree(page);
@@ -152,6 +200,16 @@ for (const fallback of ["reduced motion", "no WebGL"]) {
       "instant",
     );
     await expectRatings(page);
+    await page.locator("#show-question").click();
+    await expect(page.locator(topCard)).toHaveAccessibleName(
+      "Question card for resilient",
+    );
+    await expect(page.locator(topCard)).toHaveAttribute(
+      "data-reveal",
+      "instant",
+    );
+    await expect(page.locator("#reveal-meaning")).toBeEnabled();
+    await expect(page.locator(ratings)).toHaveCount(0);
     await page.waitForLoadState("networkidle");
     await expectNoCanvas(page);
     expect(await three.matches()).toEqual([]);

@@ -127,6 +127,9 @@ for (const revealed of [false, true]) {
     await page.getByRole("menuitem", { name: "Sign in", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: "Sign in with Google" }),
+    ).toBeFocused();
     await dialog.focus();
     for (const key of [
       "1",

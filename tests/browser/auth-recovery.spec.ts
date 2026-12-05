@@ -436,15 +436,25 @@ for (const webLocks of [true, false]) {
     }
     const after = await control(page, token);
     // Each tab needs its own memory-only access token, so R1 also rotates once.
-    expect(
-      after.refresh_requests.slice(before.refresh_requests.length),
-    ).toEqual([
-      { generation: before.refresh_rotations, status: 200 },
-      ...(!webLocks
-        ? [{ generation: before.refresh_rotations, status: 409 }]
-        : []),
-      { generation: before.refresh_rotations + 1, status: 200 },
-    ]);
+    const requests = after.refresh_requests.slice(
+      before.refresh_requests.length,
+    );
+    const generation = before.refresh_rotations;
+    const firstRotation = { generation, status: 200 };
+    const secondRotation = { generation: generation + 1, status: 200 };
+    const withRetry = [
+      firstRotation,
+      { generation, status: 409 },
+      secondRotation,
+    ];
+    if (webLocks) {
+      // Cross-tab localStorage can lag after lock handoff, triggering auth.ts's one-shot 409 retry.
+      expect([[firstRotation, secondRotation], withRetry]).toContainEqual(
+        requests,
+      );
+    } else {
+      expect(requests).toEqual(withRetry);
+    }
     expect(after.refresh_rotations - before.refresh_rotations).toBe(2);
     expect(after.revoked).toBe(false);
     expect(await currentRefresh(second)).toBe(await currentRefresh(page));

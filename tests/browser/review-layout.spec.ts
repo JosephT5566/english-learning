@@ -112,6 +112,28 @@ for (const width of [390, 1280]) {
     await page.locator("#reveal-meaning").click();
     await expect(card).toHaveAttribute("data-reveal", /.+/);
     await expect(answer).toBeVisible();
+    if (width === 390) {
+      const controls = page.locator(".swipe--buttons");
+      const ratings = controls.getByRole("button", {
+        name: /^(Forgot|Hard|Almost|Knew it)$/,
+      });
+      await expect(ratings).toHaveCount(4);
+      const showQuestion = controls.getByRole("button", {
+        name: "Show question",
+      });
+      await expect(showQuestion).toBeVisible();
+      const row = (await showQuestion.boundingBox())!;
+      const wrapper = (await controls.boundingBox())!;
+      expect(row.x).toBeCloseTo(wrapper.x, 0);
+      expect(row.width).toBeCloseTo(wrapper.width, 0);
+      expect(row.height).toBeGreaterThanOrEqual(44);
+      for (const rating of await ratings.all()) {
+        const box = (await rating.boundingBox())!;
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(row.y).toBeGreaterThanOrEqual(box.y + box.height);
+      }
+    }
     const back = card.locator(".card-back");
     await back.evaluate(async (face) => {
       await Promise.all(
