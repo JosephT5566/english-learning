@@ -74,7 +74,7 @@ Option C has no healthy/silent-refresh bar. Expiry keeps pages/drafts viewable, 
 and offers Sign in again / Continue as guest. The choice also exists after exchange/allowlist
 failure (with rejected email), sign-out and other-tab sign-out. Notices do not auto-dismiss.
 Sign-out warns when pending answers exist and keeps them on this device.
-Successful Google sign-in discards pending answers before the new session becomes available
+Google sign-in discards pending answers once the browser persists the new credentials
 and shows the discarded count (#137). An intact session can still retry the same command after
 reload or silent refresh. Refresh to a different internal id clears the former owner's command
 and reports the count. The original 24-hour pending deadline is never extended.
@@ -280,9 +280,10 @@ sessions show their existing navigation. Decks, card details, search and authori
 
 The top-right account avatar opens a sign-in/sign-out menu. Signing in discards the guest batch
 and initializes private review. Explicit sign-out clears the guest choice and returns home.
-Private token expiry or API 401 retains the current private controller and exact pending command
-for same-account sign-in and retry, without silently entering guest mode. Account changes discard
-the old controller and reject stale responses. Browser guest state never grants backend access.
+Private token expiry or API 401 retains the exact pending command without silently entering
+guest mode. Same-owner refresh recovery keeps the command for Retry. Successful Google sign-in
+discards it. Account changes discard the old controller and reject stale responses. Browser guest
+state never grants backend access.
 
 As of 2026-10-23, the implemented guest controller loads a static snapshot once and samples
 Practice again locally. It never calls the backend. The manual-only Export guest cards Action

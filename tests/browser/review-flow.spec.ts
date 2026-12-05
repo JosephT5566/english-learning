@@ -3,6 +3,8 @@ import {
   signInAs,
   removeSessionInAnotherTab,
   installMockGoogleRedirect,
+  pendingKey,
+  pendingMetaKey,
 } from "./auth-fixture";
 import { expect, test } from "@playwright/test";
 
@@ -454,6 +456,17 @@ test("guest login replaces its batch with owned review and sends no guest answer
     "",
   );
   await installMockGoogleRedirect(page);
+  await page.addInitScript(
+    (keys) => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (this === localStorage && keys.includes(key))
+          sessionStorage.setItem("guest-test-pending-write", "1");
+        setItem.call(this, key, value);
+      };
+    },
+    [pendingKey, pendingMetaKey],
+  );
   const writes: string[] = [];
   page.on("request", (request) => {
     if (
@@ -468,6 +481,16 @@ test("guest login replaces its batch with owned review and sends no guest answer
     .getByRole("button", { name: "Continue as guest", exact: true })
     .click();
   await expect(page).toHaveTitle("Guest review - English Learning");
+  await page.locator("#reveal-meaning").click();
+  await expect(
+    page.locator('.swipe--card[aria-hidden="false"]'),
+  ).toHaveAttribute("data-reveal", /.+/);
+  await page.getByRole("button", { name: "Knew it", exact: true }).click();
+  await expect(
+    page
+      .locator("#reveal-meaning")
+      .or(page.getByRole("button", { name: "Practice again" })),
+  ).toBeVisible();
   await signInFromMenu(page);
   const review = page.getByRole("link", { name: "Start today’s review" });
   await expect(review).toBeVisible();
@@ -475,6 +498,15 @@ test("guest login replaces its batch with owned review and sends no guest answer
   await expect(page).toHaveTitle("Daily English review");
   await expect(page.getByText("resilient", { exact: true })).toBeVisible();
   expect(writes).toEqual([]);
+  expect(
+    await page.evaluate(
+      (keys) => [
+        ...keys.map((key) => localStorage.getItem(key)),
+        sessionStorage.getItem("guest-test-pending-write"),
+      ],
+      [pendingKey, pendingMetaKey],
+    ),
+  ).toEqual([null, null, null]);
   expect(
     await page.evaluate(() => sessionStorage.getItem("learning_guest_session")),
   ).toBeNull();

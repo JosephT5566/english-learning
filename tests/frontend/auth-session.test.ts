@@ -367,7 +367,7 @@ describe("app-issued browser session", () => {
     stop();
   });
   it.each(["guest", "expired", "fresh", "different owner"])(
-    "Google login from %s discards pending before publishing the session without sending it",
+    "Google login from %s discards pending before the review UI updates without sending it",
     async (origin) => {
       if (origin !== "fresh") seed();
       await auth.initializeSession();
@@ -407,7 +407,9 @@ describe("app-issued browser session", () => {
       const pendingAtSignIn: Array<Array<string | null>> = [];
       const stop = stores.authSession.subscribe((session) => {
         if (session.kind === "authenticated" && session.profile.id === ownerId)
-          pendingAtSignIn.push([submission(), metadata()]);
+          queueMicrotask(() =>
+            pendingAtSignIn.push([submission(), metadata()]),
+          );
       });
       try {
         await googleSignIn(profile.email);
@@ -468,6 +470,34 @@ describe("app-issued browser session", () => {
       );
     },
   );
+  it("failed credential persistence preserves both pending keys", async () => {
+    pending.savePendingSubmission(pending.createPendingSubmission(7, payload));
+    const keys = [
+      pending.PENDING_REVIEW_STORAGE_KEY,
+      pending.PENDING_REVIEW_METADATA_KEY,
+    ];
+    const saved = keys.map((key) => localStorage.getItem(key));
+    expect(saved.every((value) => value !== null)).toBe(true);
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (key === "el_auth_refresh_v1") throw new Error("Storage unavailable");
+      setItem.call(this, key, value);
+    });
+
+    await googleSignIn(profile.email);
+
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://api.example.test/v1/auth/session",
+      expect.anything(),
+    );
+    expect(get(stores.authNotice)).toEqual({ kind: "error" });
+    expect(keys.map((key) => localStorage.getItem(key))).toEqual(saved);
+  });
+
   it("guest never extends the 24-hour pending TTL and announces unsent expiry once", async () => {
     vi.useFakeTimers();
     const started = Date.now();
@@ -819,6 +849,8 @@ describe("offline session recovery", () => {
   it("guest expiry restores the retained session", async () => {
     vi.useFakeTimers();
     seed();
+    const command = pending.createPendingSubmission(7, payload);
+    pending.savePendingSubmission(command);
     auth.enterGuestSession({ keepRefreshToken: true });
     const stop = auth.watchSession();
     try {
@@ -829,6 +861,7 @@ describe("offline session recovery", () => {
         expect(get(stores.authSession).kind).toBe("authenticated"),
       );
       expect(sessionStorage.getItem("learning_guest_session")).toBeNull();
+      expect(pending.loadPendingSubmission(7)).toEqual(command);
     } finally {
       stop();
     }
@@ -1065,6 +1098,12 @@ describe("first startup", () => {
       pending.savePendingSubmission(
         pending.createPendingSubmission(7, payload),
       );
+      const keys = [
+        pending.PENDING_REVIEW_STORAGE_KEY,
+        pending.PENDING_REVIEW_METADATA_KEY,
+      ];
+      const saved = keys.map((key) => localStorage.getItem(key));
+      expect(saved.every((value) => value !== null)).toBe(true);
       let complete!: (value: Response) => void;
       vi.mocked(fetch).mockImplementationOnce(
         () =>
@@ -1092,6 +1131,7 @@ describe("first startup", () => {
       expect(auth.hasRefreshToken()).toBe(false);
       expect(fetch).toHaveBeenCalledOnce();
       expect(get(stores.authNotice)).toEqual({ kind: "error" });
+      expect(keys.map((key) => localStorage.getItem(key))).toEqual(saved);
       expect(auth.enterGuestSession()).toEqual({ ok: true });
       expect(get(stores.authSession).kind).toBe("guest");
     },

@@ -265,6 +265,15 @@
           : "The unconfirmed review expired. Reload current reviews before answering again.";
       return;
     }
+    if (
+      command &&
+      loadPendingSubmission(subject)?.idempotencyKey !== command.idempotencyKey
+    ) {
+      pending = null;
+      answers = [];
+      void loadCards();
+      return;
+    }
     if (!command) {
       command = createPendingSubmission(subject, { items: answers });
       savePendingSubmission(command);

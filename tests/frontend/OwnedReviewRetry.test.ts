@@ -2,12 +2,18 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import OwnedReview from "$lib/components/OwnedReview.svelte";
-import { exchangeCredential, signOut } from "$lib/auth";
-import { authNotice } from "$lib/stores/auth";
+import {
+  enterGuestSession,
+  exchangeCredential,
+  leaveGuestSession,
+  signOut,
+} from "$lib/auth";
+import { authNotice, authSession } from "$lib/stores/auth";
 import {
   createPendingSubmission,
   savePendingSubmission,
   PENDING_REVIEW_STORAGE_KEY,
+  PENDING_REVIEW_METADATA_KEY,
   setPendingGuestMode,
 } from "$lib/review/pending";
 import { card } from "./review-fixture";
@@ -44,7 +50,7 @@ beforeEach(async () => {
       const path = String(url);
       if (path.endsWith("/auth/logout"))
         return new Response(null, { status: 204 });
-      if (path.endsWith("/auth/session")) {
+      if (path.endsWith("/auth/session") || path.endsWith("/auth/refresh")) {
         session++;
         return json({
           access_token: `ela_session_${session}`,
@@ -86,9 +92,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each([false, true])(
-  "retries the exact in-session submission after an ambiguous failure (remount=%s)",
-  async (remount) => {
+it.each(["mounted", "remount", "guest exit"])(
+  "retries the exact in-session submission after an ambiguous failure (%s)",
+  async (recovery) => {
     const { unmount } = render(OwnedReview, { ownerId: 1 });
     await screen.findByRole("group", { name: "Question card for resilient" });
     await fireEvent.click(
@@ -104,8 +110,23 @@ it.each([false, true])(
     fail(new Error("Connection lost after sending"));
     await screen.findByRole("button", { name: "Retry submission" });
     expect(localStorage.getItem(PENDING_REVIEW_STORAGE_KEY)).toBe(original);
-    if (remount) {
+    if (recovery !== "mounted") {
       unmount();
+      if (recovery === "guest exit") {
+        const metadata = localStorage.getItem(PENDING_REVIEW_METADATA_KEY);
+        expect(metadata).not.toBeNull();
+        expect(enterGuestSession({ keepRefreshToken: true })).toEqual({
+          ok: true,
+        });
+        leaveGuestSession();
+        await waitFor(() =>
+          expect(get(authSession).kind).toBe("authenticated"),
+        );
+        expect(localStorage.getItem(PENDING_REVIEW_STORAGE_KEY)).toBe(original);
+        expect(localStorage.getItem(PENDING_REVIEW_METADATA_KEY)).toBe(
+          metadata,
+        );
+      }
       render(OwnedReview, { ownerId: 1 });
     }
     const retry = await screen.findByRole("button", {
@@ -126,6 +147,33 @@ it.each([false, true])(
     expect(localStorage.getItem(PENDING_REVIEW_STORAGE_KEY)).toBeNull();
   },
 );
+
+it("reloads due cards when another tab discards the pending submission", async () => {
+  render(OwnedReview, { ownerId: 1 });
+  await screen.findByRole("group", { name: "Question card for resilient" });
+  await fireEvent.click(screen.getByRole("button", { name: "Reveal meaning" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Knew it" }));
+  await fireEvent.click(
+    await screen.findByRole("button", { name: "Submit Results" }),
+  );
+  await waitFor(() => expect(writes).toHaveLength(1));
+  fail(new Error("Connection lost after sending"));
+  const retry = await screen.findByRole("button", { name: "Retry submission" });
+  expect(localStorage.getItem(PENDING_REVIEW_STORAGE_KEY)).not.toBeNull();
+  expect(localStorage.getItem(PENDING_REVIEW_METADATA_KEY)).not.toBeNull();
+  localStorage.removeItem(PENDING_REVIEW_STORAGE_KEY);
+  localStorage.removeItem(PENDING_REVIEW_METADATA_KEY);
+  vi.mocked(fetch).mockClear();
+
+  await fireEvent.click(retry);
+
+  expect(writes).toHaveLength(1);
+  await screen.findByRole("group", { name: "Question card for resilient" });
+  expect(fetch).toHaveBeenCalledWith(
+    expect.stringContaining("/v1/reviews/due?"),
+    expect.anything(),
+  );
+});
 
 it("allowlist removal during submission retains exact pending bytes and disables retry", async () => {
   const command = createPendingSubmission(1, {

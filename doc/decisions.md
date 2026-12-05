@@ -1284,12 +1284,12 @@ how the iOS splash hands off to the launch page.
 
 ## 2026-12-05: Discard unsent review answers on Google sign-in (#137)
 
-Successful Google sign-in discards unsent owned review answers and their metadata from this
-device before the new session becomes available. The app shows the discarded count and starts
+Google sign-in discards unsent owned review answers and their metadata from this device
+once the browser persists the new credentials. The app shows the discarded count and starts
 the next review from due cards. The discarded command is never submitted.
 
-Guest entry, exit and expiry retain pending answers. A failed Google exchange also retains
-them. Same-owner refresh lets the user retry the original command, including after reloading
+Guest entry, exit and expiry retain pending answers. A failed Google exchange or credential write also
+retains them. Same-owner refresh lets the user retry the original command, including after reloading
 while signed in. Guest practice answers still exist only for the current practice.
 
 This supersedes the 2026-11-17 #45 decision to submit pending answers after same-account

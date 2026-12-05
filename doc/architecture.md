@@ -617,8 +617,9 @@ sequenceDiagram
 - Account change means sign out then sign in, with no Switch account item. If an exchange arrives
   while an old refresh exists, it logs out that session first. Generation/owner guards isolate
   asynchronous completions. Successful Google sign-in clears the pending command and metadata
-  locally before publishing the session. The client shows the discarded count and starts the
-  next review from due cards. Ordinary silent refresh retains pending work for manual Retry.
+  locally after persisting the new credentials, before the review UI updates. The client shows
+  the discarded count and starts the next review from due cards. Ordinary silent refresh
+  retains pending work for manual Retry.
   Refresh to a different internal id clears the former owner's command and reports the count.
   Old subject-keyed pending format is discarded once.
 - SSE authenticates through the normal dependency before opening. The browser refreshes access

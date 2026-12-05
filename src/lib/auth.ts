@@ -421,15 +421,14 @@ export async function exchangeCredential(credential: string): Promise<void> {
     if (!isTokenResponse(value))
       throw new Error("Sign-in did not finish. Please try again.");
 
-    setPendingGuestMode(false);
     let discarded = 0;
     try {
       discarded = inspectPendingReviews().count;
     } catch {
       /* The count is optional. */
     }
-    clearPendingSubmission();
     acceptTokens(value);
+    clearPendingSubmission();
     if (discarded > 0 && !hasSignInFailureNotice())
       authNotice.set({ kind: "discarded", count: discarded });
     signInOpen.set(false);
