@@ -1,6 +1,6 @@
 # Project Memory
 
-Last updated: 2026-12-04
+Last updated: 2026-12-05
 
 This file is the current product-state index. Training milestones, evidence limits, and the next
 training action belong in [`training/project-memory.md`](training/project-memory.md); detailed
@@ -43,7 +43,7 @@ or a Google OIDC callback. The 10-second deadline starts in the root layout load
 the entry bundle loads. A separate 15-second bootstrap watchdog shows a static retry
 if the shell is still present. A refresh can finish after the deadline and recover from
 the offline card. A callback fenced at the deadline cannot start a session exchange,
-accept a late response, or replay reviews. The handler strips the fragment when it
+or accept a late response. The handler strips the fragment when it
 runs after the entry bundle loads and checks state and nonce before exchange.
 Signed-out users can continue as guests or use the shared Google redirect button.
 An outage after navigation to `accounts.google.com` shows the browser or provider
@@ -73,15 +73,17 @@ Stale old-account results cannot overwrite or sign out a new account.
 Option C has no healthy/silent-refresh bar. Expiry keeps pages/drafts viewable, disables writes,
 and offers Sign in again / Continue as guest. The choice also exists after exchange/allowlist
 failure (with rejected email), sign-out and other-tab sign-out. Notices do not auto-dismiss.
-Sign-out warns only if pending answers exist. Different internal id clears pending with count;
-explicit same-user sign-in sends the exact saved command. Replay locks grading against changing
-an already-sent key. The original 24-hour pending deadline is never extended.
+Sign-out warns when pending answers exist and keeps them on this device.
+Google sign-in discards pending answers once the browser persists the new credentials
+and shows the discarded count (#137). An intact session can still retry the same command after
+reload or silent refresh. Refresh to a different internal id clears the former owner's command
+and reports the count. The original 24-hour pending deadline is never extended.
 
 Explicit guest entry drops app tokens, keeps pending/profile, uses the existing fixed 30-minute
 sessionStorage choice and `/review` static cards. Guest code does not read/write pending answer
-bodies or call owner APIs; count-only metadata supplies the non-dismissible Sign in to send bar.
-Guest header has a visible Sign in pill and menu-only time/Leave action. Leaving retains pending.
-Unsent expiry is announced once. Guest answers remain temporary and are never sent.
+bodies or call owner APIs. The guest header has a visible Sign in pill and menu-only time/Leave
+action. Leaving guest practice and guest expiry retain pending. Unsent expiry is announced once.
+Guest answers remain temporary and are never sent.
 
 Release smoke now uses a dedicated WIF SA and its own audience, exchanges for normal app tokens,
 uses one persistent synthetic deck and archives each run's card while retaining review events.
@@ -278,9 +280,10 @@ sessions show their existing navigation. Decks, card details, search and authori
 
 The top-right account avatar opens a sign-in/sign-out menu. Signing in discards the guest batch
 and initializes private review. Explicit sign-out clears the guest choice and returns home.
-Private token expiry or API 401 retains the current private controller and exact pending command
-for same-account sign-in and retry, without silently entering guest mode. Account changes discard
-the old controller and reject stale responses. Browser guest state never grants backend access.
+Private token expiry or API 401 retains the exact pending command without silently entering
+guest mode. Same-owner refresh recovery keeps the command for Retry. Successful Google sign-in
+discards it. Account changes discard the old controller and reject stale responses. Browser guest
+state never grants backend access.
 
 As of 2026-10-23, the implemented guest controller loads a static snapshot once and samples
 Practice again locally. It never calls the backend. The manual-only Export guest cards Action

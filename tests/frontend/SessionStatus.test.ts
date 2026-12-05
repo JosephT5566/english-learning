@@ -28,31 +28,37 @@ it("shows no strip during a healthy signed-in session", () => {
   render(SessionStatus);
   expect(screen.queryByTestId("session-status")).not.toBeInTheDocument();
 });
-it("shows the amber recovery strip and opens the shared sign-in dialog", async () => {
-  authSession.set({
-    kind: "expired",
-    profile: { id: 1, email: "learner@example.test" },
-  });
-  pendingReviewInfo.set({
-    count: 7,
-    ownerId: 1,
-    email: "learner@example.test",
-    expiresAt: Date.now() + 1000,
-  });
-  render(SessionStatus);
-  const strip = screen.getByTestId("session-status");
-  expect(strip).toHaveAttribute("aria-live", "polite");
-  expect(strip).toHaveClass("amber");
-  expect(strip).toHaveTextContent(
-    "7 answers are saved here and will be sent after you sign in.",
-  );
-  expect(
-    screen.getByRole("button", { name: "Continue as guest" }),
-  ).toBeVisible();
-  await fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
-  expect(get(signInOpen)).toBe(true);
-});
-it("guest pending bar names the account and cannot be dismissed", () => {
+it.each([
+  [1, "1 unsent answer is saved here. Signing in with Google discards it."],
+  [7, "7 unsent answers are saved here. Signing in with Google discards them."],
+])(
+  "warns about discarding %i unsent answers and opens the shared sign-in dialog",
+  async (count, message) => {
+    authSession.set({
+      kind: "expired",
+      profile: { id: 1, email: "learner@example.test" },
+    });
+    pendingReviewInfo.set({
+      count,
+      ownerId: 1,
+      email: "learner@example.test",
+      expiresAt: Date.now() + 1000,
+    });
+    render(SessionStatus);
+    const strip = screen.getByTestId("session-status");
+    expect(strip).toHaveAttribute("aria-live", "polite");
+    expect(strip).toHaveClass("amber");
+    expect.soft(strip).toHaveTextContent(message);
+    expect(
+      screen.getByRole("button", { name: "Continue as guest" }),
+    ).toBeVisible();
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Sign in again" }),
+    );
+    expect(get(signInOpen)).toBe(true);
+  },
+);
+it("shows no session strip or sign-in-to-send action for guests with pending answers", () => {
   authSession.set({ kind: "guest" });
   pendingReviewInfo.set({
     count: 7,
@@ -61,12 +67,9 @@ it("guest pending bar names the account and cannot be dismissed", () => {
     expiresAt: Date.now() + 1000,
   });
   render(SessionStatus);
-  expect(screen.getByTestId("session-status")).toHaveTextContent(
-    "7 answers for learner@example.test stay on this device",
-  );
-  expect(screen.getByRole("button", { name: "Sign in to send" })).toBeVisible();
+  expect.soft(screen.queryByTestId("session-status")).not.toBeInTheDocument();
   expect(
-    screen.queryByRole("button", { name: "Dismiss session notice" }),
+    screen.queryByRole("button", { name: /sign in/i }),
   ).not.toBeInTheDocument();
 });
 it("allowlist rejection names the rejected account even after session expiry", () => {

@@ -5,12 +5,18 @@ import {
   fixtureUserId,
   installMockGoogleRedirect,
   pendingKey,
+  pendingMetaKey,
   profileKey,
   refreshKey,
   seedSignedIn,
 } from "./auth-fixture";
 
 const strip = (page: Page) => page.getByTestId("session-status");
+const pendingStorage = (page: Page) =>
+  page.evaluate(
+    (keys) => keys.map((key) => localStorage.getItem(key)),
+    [pendingKey, pendingMetaKey],
+  );
 
 async function openPrivateReview(page: Page) {
   await seedSignedIn(page);
@@ -22,6 +28,7 @@ async function createPendingThenExpire(page: Page) {
   const commands: { body: string | null; key: string | undefined }[] = [];
   let first = true;
   await page.route("**/v1/reviews", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
     commands.push({
       body: route.request().postData(),
       key: route.request().headers()["idempotency-key"],
@@ -63,12 +70,14 @@ async function createPendingThenExpire(page: Page) {
     (key) => localStorage.getItem(key),
     profileKey,
   );
+  const storage = await pendingStorage(page);
+  expect(storage[1]).not.toBeNull();
   await authHook(page, "revoke");
   await page
     .getByRole("button", { name: "Retry submission", exact: true })
     .click();
   await expect(strip(page)).toContainText("Session ended.");
-  return { pending, profile, commands };
+  return { pending, profile, commands, storage };
 }
 
 async function chooseGuest(page: Page) {
@@ -79,14 +88,18 @@ async function chooseGuest(page: Page) {
   await expect(page).toHaveTitle("Guest review - English Learning");
 }
 
-async function signInAgain(page: Page) {
-  await strip(page)
-    .getByRole("button", { name: /Sign in again|Sign in to send/ })
-    .click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Sign in with Google" })
-    .click();
+async function signInAgain(page: Page, fromGuest: boolean) {
+  const trigger = fromGuest
+    ? page
+        .locator("header")
+        .getByRole("button", { name: "Sign in", exact: true })
+    : strip(page).getByRole("button", { name: "Sign in again", exact: true });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Sign in", exact: true });
+  await expect(dialog).toContainText(
+    "1 unsent answer on this device will be discarded when you sign in.",
+  );
+  await dialog.getByRole("button", { name: "Sign in with Google" }).click();
 }
 
 test("reload restores the app session by rotating refresh without persisting Google or access tokens", async ({
@@ -170,7 +183,9 @@ test("expired session shows the amber recovery bar and disables private writes",
 }) => {
   await installMockGoogleRedirect(page);
   await createPendingThenExpire(page);
-  await expect(strip(page)).toContainText("1 answers are saved here");
+  await expect(strip(page)).toContainText(
+    "1 unsent answer is saved here. Signing in with Google discards it.",
+  );
   await expect(
     strip(page).getByRole("button", { name: "Sign in again", exact: true }),
   ).toBeVisible();
@@ -183,79 +198,60 @@ test("expired session shows the amber recovery bar and disables private writes",
   await expect(page).toHaveURL(/\/review$/);
 });
 
-test("Continue as guest keeps exact pending answers and profile with a non-dismissible Sign in to send bar", async ({
+test("Continue as guest keeps exact pending answers and profile without a status strip", async ({
   page,
 }) => {
-  await installMockGoogleRedirect(page);
   const saved = await createPendingThenExpire(page);
   await chooseGuest(page);
-  expect(
-    await page.evaluate((key) => localStorage.getItem(key), pendingKey),
-  ).toBe(saved.pending);
+  expect(await pendingStorage(page)).toEqual(saved.storage);
   expect(
     await page.evaluate((key) => localStorage.getItem(key), profileKey),
   ).toBe(saved.profile);
   expect(
     await page.evaluate((key) => localStorage.getItem(key), refreshKey),
   ).toBeNull();
-  await expect(strip(page)).toContainText("Guest practice.");
-  await expect(strip(page)).toContainText(
-    "1 answers for browser-test@example.com stay on this device",
-  );
-  await expect(
-    strip(page).getByRole("button", { name: "Sign in to send", exact: true }),
-  ).toBeVisible();
-  await expect(
-    strip(page).getByRole("button", { name: /Dismiss/ }),
-  ).toHaveCount(0);
+  await expect(strip(page)).toHaveCount(0);
   await page.reload();
-  await expect(
-    strip(page).getByRole("button", { name: "Sign in to send", exact: true }),
-  ).toBeVisible();
-  expect(
-    await page.evaluate((key) => localStorage.getItem(key), pendingKey),
-  ).toBe(saved.pending);
+  await expect(page).toHaveTitle("Guest review - English Learning");
+  await expect(strip(page)).toHaveCount(0);
+  expect(await pendingStorage(page)).toEqual(saved.storage);
 });
 
-test("same internal user signing back in from guest sends the exact pending command once", async ({
-  page,
-}) => {
-  await installMockGoogleRedirect(page);
-  const saved = await createPendingThenExpire(page);
-  await chooseGuest(page);
-  const before = saved.commands.length;
-  await signInAgain(page);
-  await expect(strip(page)).toContainText("Your 1 saved answers were sent.");
-  expect(
-    await page.evaluate((key) => localStorage.getItem(key), pendingKey),
-  ).toBeNull();
-  expect(saved.commands).toHaveLength(before + 1);
-  expect(saved.commands.at(-1)).toEqual(saved.commands[0]);
-  expect(
-    await page.evaluate(() => sessionStorage.getItem("learning_guest_session")),
-  ).toBeNull();
-});
+for (const { state, mode, fromGuest } of [
+  { state: "guest", mode: "success", fromGuest: true },
+  { state: "expired session", mode: "success", fromGuest: false },
+  { state: "guest switching accounts", mode: "other-account", fromGuest: true },
+]) {
+  test(`Google sign-in from ${state} discards pending answers without submitting them`, async ({
+    page,
+  }) => {
+    await installMockGoogleRedirect(page, mode);
+    const saved = await createPendingThenExpire(page);
+    if (fromGuest) await chooseGuest(page);
+    const before = saved.commands.length;
+    await signInAgain(page, fromGuest);
+    await expect(strip(page)).toContainText("1 unsent answer was discarded.");
+    await expect(strip(page)).not.toContainText(/saved answer.*sent/i);
+    expect(await pendingStorage(page)).toEqual([null, null]);
+    expect(
+      await page.evaluate(() =>
+        sessionStorage.getItem("learning_guest_session"),
+      ),
+    ).toBeNull();
+    const profile = await page.evaluate(
+      (key) => JSON.parse(localStorage.getItem(key) ?? "null"),
+      profileKey,
+    );
+    expect(profile.id).toBe(fixtureUserId(mode));
 
-test("different internal user clears pending answers and reports the removed count", async ({
-  page,
-}) => {
-  await installMockGoogleRedirect(page, "other-account");
-  const saved = await createPendingThenExpire(page);
-  await chooseGuest(page);
-  const before = saved.commands.length;
-  await signInAgain(page);
-  await expect(strip(page)).toContainText("1 unsent answers");
-  await expect(strip(page)).toContainText("were removed.");
-  expect(
-    await page.evaluate((key) => localStorage.getItem(key), pendingKey),
-  ).toBeNull();
-  expect(saved.commands).toHaveLength(before);
-  const profile = await page.evaluate(
-    (key) => JSON.parse(localStorage.getItem(key) ?? "null"),
-    profileKey,
-  );
-  expect(profile.id).toBe(fixtureUserId("other-account"));
-});
+    await page.getByRole("link", { name: "Start today’s review" }).click();
+    await expect(page.getByText("resilient", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Retry submission" }),
+    ).toHaveCount(0);
+    expect(saved.commands).toHaveLength(before);
+  });
+}
 
 test("sign-out in another tab keeps the current page and offers explicit guest practice", async ({
   page,
@@ -419,7 +415,9 @@ test("sign-out warns only when pending answers exist and reports their count", a
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
   const warning = page.getByRole("dialog", { name: "Sign out?", exact: true });
   await expect(warning).toContainText("1");
-  await expect(warning).toContainText(/different account/);
+  await expect(warning).toContainText(
+    "Signing in with Google again will discard it without sending.",
+  );
   await warning.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(strip(page)).toContainText("You signed out on this device.");
   expect(

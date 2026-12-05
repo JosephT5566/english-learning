@@ -7,7 +7,6 @@ import { card, dialogueFor } from "./review-fixture";
 import { authSession } from "$lib/stores/auth";
 import {
   pendingReviewInfo,
-  pendingReviewResult,
   setPendingGuestMode,
   PENDING_REVIEW_STORAGE_KEY,
 } from "$lib/review/pending";
@@ -35,7 +34,6 @@ vi.mock("$lib/auth", () => ({
 beforeEach(() => {
   localStorage.clear();
   setPendingGuestMode(false);
-  pendingReviewResult.set(null);
   pendingReviewInfo.set({
     count: 0,
     ownerId: null,
@@ -78,23 +76,20 @@ it("retains answered cards as fixed-TTL pending and disables submission on expir
   expect(api.getDueReviews).toHaveBeenCalledTimes(1);
 });
 
-it("starts a fresh review without consuming a historical replay result", async () => {
-  pendingReviewResult.set({
-    ownerId: 1,
-    idempotencyKey: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-    result: {
-      batch_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
-      reviewed_at: "2026-11-17T00:00:00Z",
-      algorithm_version: "srs-v1",
-      items: [],
-    },
+it("warns that signing in again discards unconfirmed answers after an authentication failure", async () => {
+  api.getDueReviews.mockImplementation(async () => {
+    authSession.set({
+      kind: "expired",
+      profile: { id: 1, email: "learner@example.test" },
+    });
+    throw new ApiClientError("session expired", "authentication", false, 401);
   });
   render(OwnedReview, { ownerId: 1 });
-  await screen.findByRole("group", { name: "Question card for resilient" });
-  expect(
-    screen.queryByText("Your review batch is saved!"),
-  ).not.toBeInTheDocument();
-  expect(api.getDueReviews).toHaveBeenCalledTimes(1);
+  await screen.findByRole("heading", { name: "Sign in required" });
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Your answers are not confirmed. Signing in again will discard them.",
+  );
+  expect(api.submitReviews).not.toHaveBeenCalled();
 });
 
 it("shows the owned card's saved example before the flip", async () => {

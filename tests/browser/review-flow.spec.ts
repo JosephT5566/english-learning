@@ -3,6 +3,8 @@ import {
   signInAs,
   removeSessionInAnotherTab,
   installMockGoogleRedirect,
+  pendingKey,
+  pendingMetaKey,
 } from "./auth-fixture";
 import { expect, test } from "@playwright/test";
 
@@ -166,62 +168,77 @@ test("the review card stack receives usable viewport height", async ({
   expect(cardBox?.height).toBeGreaterThan(300);
 });
 
-test("an unconfirmed submission retries the identical command and succeeds once", async ({
-  page,
-}) => {
-  const commands: { body: unknown; key: string | undefined }[] = [];
-  page.on("request", (request) => {
-    if (
-      request.method() === "POST" &&
-      new URL(request.url()).pathname === "/v1/reviews"
-    ) {
-      commands.push({
-        body: request.postDataJSON(),
-        key: request.headers()["idempotency-key"],
-      });
-    }
-  });
-  await page.goto("/__test__/auth/retryable");
-  await expect(page.getByText("resilient", { exact: true })).toBeVisible();
-  await answerOneCard(page);
+for (const reload of [false, true]) {
+  test(`an unconfirmed submission retries the identical command and succeeds once ${reload ? "after reload" : "in the same session"}`, async ({
+    page,
+  }) => {
+    const commands: { body: unknown; key: string | undefined }[] = [];
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === "/v1/reviews"
+      ) {
+        commands.push({
+          body: request.postDataJSON(),
+          key: request.headers()["idempotency-key"],
+        });
+      }
+    });
+    await page.goto("/__test__/auth/retryable");
+    await expect(page.getByText("resilient", { exact: true })).toBeVisible();
+    await answerOneCard(page);
 
-  await expect(
-    page.getByRole("heading", { name: "Review not confirmed" }),
-  ).toBeVisible();
-  const firstPending = await page.evaluate(() =>
-    localStorage.getItem("pending_review_submission_v2"),
-  );
-  expect(firstPending).not.toBeNull();
-  expect(
-    await page.evaluate(
-      (key) => localStorage.getItem(key),
-      `review_practiced_on_v1:${fixtureUserId("retryable")}`,
-    ),
-  ).toBeNull();
-
-  await page
-    .getByRole("button", { name: "Retry submission", exact: true })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "Your review batch is saved!" }),
-  ).toBeVisible();
-  expect(
-    await page.evaluate(() =>
+    await expect(
+      page.getByRole("heading", { name: "Review not confirmed" }),
+    ).toBeVisible();
+    const firstPending = await page.evaluate(() =>
       localStorage.getItem("pending_review_submission_v2"),
-    ),
-  ).toBeNull();
-  expect(commands).toHaveLength(2);
-  expect(commands[0]).toEqual(commands[1]);
-  expect(commands[0].body).toEqual({
-    items: [
-      {
-        card_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        decision: "yes",
-        expected_version: 1,
-      },
-    ],
+    );
+    expect(firstPending).not.toBeNull();
+    expect(
+      await page.evaluate(
+        (key) => localStorage.getItem(key),
+        `review_practiced_on_v1:${fixtureUserId("retryable")}`,
+      ),
+    ).toBeNull();
+
+    if (reload) {
+      await page.reload();
+      await expect(
+        page.getByRole("heading", { name: "Review not confirmed" }),
+      ).toBeVisible();
+      expect(commands).toHaveLength(1);
+      expect(
+        await page.evaluate(() =>
+          localStorage.getItem("pending_review_submission_v2"),
+        ),
+      ).toBe(firstPending);
+    }
+
+    await page
+      .getByRole("button", { name: "Retry submission", exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Your review batch is saved!" }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() =>
+        localStorage.getItem("pending_review_submission_v2"),
+      ),
+    ).toBeNull();
+    expect(commands).toHaveLength(2);
+    expect(commands[0]).toEqual(commands[1]);
+    expect(commands[0].body).toEqual({
+      items: [
+        {
+          card_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          decision: "yes",
+          expected_version: 1,
+        },
+      ],
+    });
   });
-});
+}
 
 test("a stale batch is visibly rejected and retired", async ({ page }) => {
   await page.goto("/__test__/auth/conflict");
@@ -439,6 +456,17 @@ test("guest login replaces its batch with owned review and sends no guest answer
     "",
   );
   await installMockGoogleRedirect(page);
+  await page.addInitScript(
+    (keys) => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (this === localStorage && keys.includes(key))
+          sessionStorage.setItem("guest-test-pending-write", "1");
+        setItem.call(this, key, value);
+      };
+    },
+    [pendingKey, pendingMetaKey],
+  );
   const writes: string[] = [];
   page.on("request", (request) => {
     if (
@@ -453,6 +481,16 @@ test("guest login replaces its batch with owned review and sends no guest answer
     .getByRole("button", { name: "Continue as guest", exact: true })
     .click();
   await expect(page).toHaveTitle("Guest review - English Learning");
+  await page.locator("#reveal-meaning").click();
+  await expect(
+    page.locator('.swipe--card[aria-hidden="false"]'),
+  ).toHaveAttribute("data-reveal", /.+/);
+  await page.getByRole("button", { name: "Knew it", exact: true }).click();
+  await expect(
+    page
+      .locator("#reveal-meaning")
+      .or(page.getByRole("button", { name: "Practice again" })),
+  ).toBeVisible();
   await signInFromMenu(page);
   const review = page.getByRole("link", { name: "Start today’s review" });
   await expect(review).toBeVisible();
@@ -460,6 +498,15 @@ test("guest login replaces its batch with owned review and sends no guest answer
   await expect(page).toHaveTitle("Daily English review");
   await expect(page.getByText("resilient", { exact: true })).toBeVisible();
   expect(writes).toEqual([]);
+  expect(
+    await page.evaluate(
+      (keys) => [
+        ...keys.map((key) => localStorage.getItem(key)),
+        sessionStorage.getItem("guest-test-pending-write"),
+      ],
+      [pendingKey, pendingMetaKey],
+    ),
+  ).toEqual([null, null, null]);
   expect(
     await page.evaluate(() => sessionStorage.getItem("learning_guest_session")),
   ).toBeNull();
@@ -478,13 +525,14 @@ test("guest login replaces its batch with owned review and sends no guest answer
   ).toBeNull();
 });
 
-test("private 401 retains exact pending bytes and retries after same-account login", async ({
+test("private 401 retains pending until Google sign-in discards it", async ({
   page,
 }) => {
   await installMockGoogleRedirect(page);
   let first = true;
   const commands: { body: string | null; key: string | undefined }[] = [];
   await page.route("**/v1/reviews", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
     commands.push({
       body: route.request().postData(),
       key: route.request().headers()["idempotency-key"],
@@ -514,14 +562,22 @@ test("private 401 retains exact pending bytes and retries after same-account log
   );
   expect(bytes).not.toBeNull();
   await signInFromMenu(page);
-  await expect(page.getByText(/saved answers? (were|was) sent/)).toBeVisible();
+  await expect(page.getByTestId("session-status")).toContainText(
+    "1 unsent answer was discarded.",
+  );
   expect(
-    await page.evaluate(() =>
+    await page.evaluate(() => [
       localStorage.getItem("pending_review_submission_v2"),
-    ),
-  ).toBeNull();
-  expect(commands).toHaveLength(2);
-  expect(commands[1]).toEqual(commands[0]);
+      localStorage.getItem("el_review_pending_meta_v1"),
+      sessionStorage.getItem("learning_guest_session"),
+    ]),
+  ).toEqual([null, null, null]);
+  await page.getByRole("link", { name: "Start today’s review" }).click();
+  await expect(page.getByText("resilient", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Retry submission" }),
+  ).toHaveCount(0);
+  expect(commands).toHaveLength(1);
 });
 
 for (const staleStatus of [200, 401]) {

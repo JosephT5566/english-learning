@@ -25,9 +25,6 @@ import {
   clearPendingSubmission,
   consumePendingExpiredNotice,
   inspectPendingReviews,
-  loadPendingSubmission,
-  pendingReviewResult,
-  pendingReviewReplay,
   reconcilePendingOwner,
   setPendingGuestMode,
 } from "./review/pending";
@@ -44,11 +41,6 @@ let generation = 0;
 let refreshFlight: {
   generation: number;
   promise: Promise<string | null>;
-} | null = null;
-let replayFlight: {
-  key: string;
-  generation: number;
-  promise: Promise<void>;
 } | null = null;
 const OIDC_ATTEMPT_KEY = "el_google_oidc_v1";
 
@@ -284,7 +276,7 @@ function acceptTokens(value: unknown): {
         : {}),
     });
   else if (
-    !["account-changed", "saved", "pending-expired"].includes(
+    !["account-changed", "discarded", "pending-expired"].includes(
       get(authNotice)?.kind ?? "",
     )
   )
@@ -410,63 +402,6 @@ async function logoutTokens(refresh: string | null, access: string | null) {
     /* Local sign-out remains effective when the service is unavailable. */
   }
 }
-export async function replayPendingReviews(): Promise<void> {
-  const profile = getProfile();
-  if (!profile || get(authSession).kind !== "authenticated") return;
-  const command = loadPendingSubmission(profile.id);
-  if (!command) return;
-  const key = `${profile.id}:${command.idempotencyKey}`;
-  const attempt = generation;
-  if (replayFlight?.key === key && replayFlight.generation === attempt)
-    return replayFlight.promise;
-  const flight = { key, generation: attempt, promise: Promise.resolve() };
-  const isActive = () =>
-    replayFlight === flight &&
-    generation === attempt &&
-    get(authSession).kind === "authenticated" &&
-    getProfile()?.id === profile.id;
-  const run = async () => {
-    try {
-      if (!isActive()) return;
-      const client = await import("./api/client");
-      if (!isActive()) return;
-      const result = await client.submitReviews(
-        command.payload,
-        command.idempotencyKey,
-      );
-      if (!isActive()) return;
-      const current = loadPendingSubmission(profile.id);
-      if (
-        current?.idempotencyKey !== command.idempotencyKey ||
-        JSON.stringify(current.payload) !== JSON.stringify(command.payload)
-      )
-        return;
-      clearPendingSubmission();
-      pendingReviewResult.set({
-        ownerId: profile.id,
-        idempotencyKey: command.idempotencyKey,
-        result,
-      });
-      authNotice.set({ kind: "saved", count: command.payload.items.length });
-    } catch {
-      /* An unconfirmed exact command remains available for retry. */
-    }
-  };
-  // Publish before the first await so mounted review controls lock this command.
-  flight.promise = Promise.resolve()
-    .then(run)
-    .finally(() => {
-      if (replayFlight !== flight) return;
-      replayFlight = null;
-      pendingReviewReplay.set(null);
-    });
-  replayFlight = flight;
-  pendingReviewReplay.set({
-    ownerId: profile.id,
-    idempotencyKey: command.idempotencyKey,
-  });
-  return flight.promise;
-}
 export async function exchangeCredential(credential: string): Promise<void> {
   const refresh = refreshToken();
   const access = accessToken;
@@ -483,9 +418,20 @@ export async function exchangeCredential(credential: string): Promise<void> {
     if (attempt !== generation) return;
     const value = await authRequest("session", { credential });
     if (attempt !== generation) return;
+    if (!isTokenResponse(value))
+      throw new Error("Sign-in did not finish. Please try again.");
+
+    let discarded = 0;
+    try {
+      discarded = inspectPendingReviews().count;
+    } catch {
+      /* The count is optional. */
+    }
     acceptTokens(value);
+    clearPendingSubmission();
+    if (discarded > 0 && !hasSignInFailureNotice())
+      authNotice.set({ kind: "discarded", count: discarded });
     signInOpen.set(false);
-    await replayPendingReviews();
   } catch (cause) {
     if (attempt !== generation) return;
     dropAccess();

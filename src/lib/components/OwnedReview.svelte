@@ -26,8 +26,6 @@
     createPendingSubmission,
     loadPendingSubmission,
     savePendingSubmission,
-    pendingReviewReplay,
-    pendingReviewResult,
     type PendingReviewSubmission,
   } from "$lib/review/pending";
 
@@ -75,45 +73,7 @@
     cards.length > 0 && answers.length === cards.length,
   );
 
-  let replayingKey = $state("");
-  let replayInProgress = $derived($pendingReviewReplay?.ownerId === ownerId);
   $effect(() => {
-    const flight = $pendingReviewReplay;
-    if (
-      flight?.ownerId === ownerId &&
-      pending?.idempotencyKey === flight.idempotencyKey &&
-      replayingKey !== flight.idempotencyKey &&
-      $authSession.kind === "authenticated" &&
-      $authSession.profile.id === ownerId
-    ) {
-      replayingKey = flight.idempotencyKey;
-      operation++;
-      viewState = "submitting";
-    }
-    const replay = $pendingReviewResult;
-    if (
-      replay &&
-      replay.ownerId === ownerId &&
-      replay.idempotencyKey === pending?.idempotencyKey &&
-      $authSession.kind === "authenticated" &&
-      $authSession.profile.id === ownerId
-    ) {
-      pendingReviewResult.set(null);
-      replayingKey = "";
-      operation++;
-      result = replay.result;
-      pending = null;
-      viewState = "success";
-      markPracticedToday(String(ownerId));
-    }
-    if (replayingKey && flight?.idempotencyKey !== replayingKey) {
-      replayingKey = "";
-      if (pending && viewState === "submitting") {
-        viewState = "retryable_error";
-        message =
-          "Your review is not confirmed yet. Retry the same submission.";
-      }
-    }
     if (
       $authSession.kind === "authenticated" &&
       $authSession.profile.id === ownerId &&
@@ -148,7 +108,7 @@
   }
 
   async function loadCards() {
-    if (!$canWrite || replayInProgress) return;
+    if (!$canWrite) return;
     const currentOperation = ++operation;
     viewState = "loading";
     message = "";
@@ -251,7 +211,7 @@
   }
 
   function recordAnswer(answer: CardAnswer) {
-    if (!$canWrite || replayInProgress || viewState !== "reviewing") return;
+    if (!$canWrite || viewState !== "reviewing") return;
     const card = cards.find((item) => item.id === answer.cardId);
     if (!card || answers.some((item) => item.card_id === card.id)) return;
     answers = [
@@ -281,7 +241,7 @@
   }
 
   async function submit() {
-    if (viewState === "submitting" || !$canWrite || replayInProgress) return;
+    if (viewState === "submitting" || !$canWrite) return;
     const subject = getProfile()?.id;
     if (!subject) {
       if (!pending && allAnswered) {
@@ -303,6 +263,15 @@
         command.ownerId !== subject
           ? "The previous review session was removed after the account changed."
           : "The unconfirmed review expired. Reload current reviews before answering again.";
+      return;
+    }
+    if (
+      command &&
+      loadPendingSubmission(subject)?.idempotencyKey !== command.idempotencyKey
+    ) {
+      pending = null;
+      answers = [];
+      void loadCards();
       return;
     }
     if (!command) {
@@ -395,7 +364,8 @@
     if (cards.length) viewState = "reviewing";
     else if (pending) viewState = "retryable_error";
     else viewState = "authentication_required";
-    message = "Your answers are not confirmed. Sign in again to send them.";
+    message =
+      "Your answers are not confirmed. Signing in again will discard them.";
   }
 </script>
 
@@ -448,12 +418,12 @@
         pageTurn
         wordList={studyCards}
         onAnswer={recordAnswer}
-        answerDisabled={!$canWrite || replayInProgress}
+        answerDisabled={!$canWrite}
       />
       {#if allAnswered}
         <button
           class="review-action"
-          disabled={!$canWrite || replayInProgress}
+          disabled={!$canWrite}
           onclick={() => void submit()}>Submit Results</button
         >
       {/if}
@@ -488,7 +458,7 @@
       <p>{message}</p>
       <button
         class="review-action"
-        disabled={!$canWrite || replayInProgress}
+        disabled={!$canWrite}
         onclick={() => void loadCards()}>Reload current reviews</button
       >
       {#if requestId}<small>Request ID: {requestId}</small>{/if}
@@ -499,7 +469,7 @@
       <p>{message}</p>
       <button
         class="review-action"
-        disabled={!$canWrite || replayInProgress}
+        disabled={!$canWrite}
         onclick={() => void submit()}>Retry submission</button
       >
       {#if requestId}<small>Request ID: {requestId}</small>{/if}
@@ -510,7 +480,7 @@
       <p>{message}</p>
       <button
         class="review-action"
-        disabled={!$canWrite || replayInProgress}
+        disabled={!$canWrite}
         onclick={() => void loadCards()}>Reload reviews</button
       >
       {#if requestId}<small>Request ID: {requestId}</small>{/if}

@@ -1062,6 +1062,8 @@ Q1-Q9 are implemented or explicitly deferred as follows:
 9. Q9: smoke uses normal exchange/access/refresh/logout. Its Google ID token, like a human Google
    token, is rejected as a direct product bearer. Guest-export identity/audience remain separate.
 
+The pending-answer sign-in behavior below was superseded by [#137](#2026-12-05-discard-unsent-review-answers-on-google-sign-in-137).
+
 The browser uses per-tab single flight, Web Locks with token reread/fallback, bounded 409 and
 access-expiry retries, and storage-event sign-out. Same-user explicit sign-in replays an immutable
 pending command; another internal id clears it with count. SSE authenticates before opening and
@@ -1080,6 +1082,8 @@ This supersedes the 2026-10-22 text at original lines 349-351, "without guest fa
 historical entry remains unchanged. Per JosephT5566's #45 UI decisions (option C plus guest path),
 guest still requires an explicit choice, which can now be made from the expired-session bar.
 It is never inferred from expiry, missing credentials, sign-out or an API failure.
+
+The pending-answer sign-in behavior below was superseded by [#137](#2026-12-05-discard-unsent-review-answers-on-google-sign-in-137).
 
 Pages remain viewable after expiry and writes are disabled. The global amber status bar has
 primary Sign in again and secondary Continue as guest; the guest choice also appears on exchange
@@ -1268,8 +1272,7 @@ validation retain screen-reader descriptions, and review guidance remains screen
 
 The 10-second deadline begins in the root layout load after the entry bundle loads.
 At the deadline an in-flight refresh can still complete, and a pending callback is
-fenced from sending an unsent session POST, accepting a late response, or replaying
-reviews. The handler strips the callback fragment when it runs after the entry bundle
+fenced from sending an unsent session POST, or accepting a late response. The handler strips the callback fragment when it runs after the entry bundle
 loads. A separate 15-second bootstrap watchdog shows a static retry if the shell
 remains. After navigation to `accounts.google.com`, an outage shows the browser or
 provider page. Users return via Back or by reopening the app.
@@ -1278,3 +1281,16 @@ The root callback keeps the worker's network-first navigation. Google authorizat
 bypass the worker. Guest export continues using its separate machine audience. Before merge,
 verify that Google returns to the same installed standalone PWA on a real iPhone and record
 how the iOS splash hands off to the launch page.
+
+## 2026-12-05: Discard unsent review answers on Google sign-in (#137)
+
+Google sign-in discards unsent owned review answers and their metadata from this device
+once the browser persists the new credentials. The app shows the discarded count and starts
+the next review from due cards. The discarded command is never submitted.
+
+Guest entry, exit and expiry retain pending answers. A failed Google exchange or credential write also
+retains them. Same-owner refresh lets the user retry the original command, including after reloading
+while signed in. Guest practice answers still exist only for the current practice.
+
+This supersedes the 2026-11-17 #45 decision to submit pending answers after same-account
+sign-in and removes the guest status bar that advertised that behavior. Refs #137 and #45.
