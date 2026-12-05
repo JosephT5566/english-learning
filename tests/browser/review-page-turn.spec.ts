@@ -150,7 +150,7 @@ test("owned reverse curl restores the question by button and Enter before rating
     await expect(active).not.toHaveAttribute("data-turning", "true");
     await expect(active).toHaveAttribute("data-reveal", "page-turn");
     await expect(overlay).toHaveCount(0);
-    await expect(active.locator(".card-front h2")).toBeVisible();
+    await expect(active.locator(".card-front strong")).toBeVisible();
     await expect(active).toHaveAccessibleName("Question card for resilient");
     await expect(page.locator(ratings)).toHaveCount(0);
     await expect(showQuestion).toHaveCount(0);
