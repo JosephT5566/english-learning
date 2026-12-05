@@ -1176,8 +1176,42 @@ describe("SwipeCards page turn", () => {
         }
       });
       expect(onAnswer).not.toHaveBeenCalled();
+      if (change === "top card replacement") {
+        pageTurnMocks.playPageTurn.mockResolvedValue(undefined);
+        const replacement = screen.getByRole("group", {
+          name: "Question card for another term",
+        });
+        await fireEvent.click(
+          screen.getByRole("button", { name: "Reveal meaning" }),
+        );
+        expect(
+          await screen.findByRole("button", { name: "Show question" }),
+        ).toBeEnabled();
+        expect(replacement).toHaveClass("is-back");
+        await fireEvent.click(
+          screen.getByRole("button", { name: "Show question" }),
+        );
+        expect(
+          await screen.findByRole("button", { name: "Reveal meaning" }),
+        ).toBeEnabled();
+        expect(replacement).not.toHaveClass("is-back");
+      }
     },
   );
+
+  it("keeps the revealed face when the same card is refreshed with a new object", async () => {
+    const { cardEl, rerender } = await revealBeforeReverseTurn();
+    await rerender({ wordList: [{ ...toOwnedStudyCard(card) }] });
+    expect(cardEl).toHaveClass("is-back");
+    expect(cardEl).toHaveAttribute("aria-keyshortcuts", "Enter Space 1 2 3 4");
+    expect(screen.getByRole("button", { name: "Show question" })).toBeEnabled();
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Show question" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Reveal meaning" }),
+    ).toBeEnabled();
+  });
 
   it("does not pull focus back when the user moved elsewhere during the turn", async () => {
     let finish = () => {};

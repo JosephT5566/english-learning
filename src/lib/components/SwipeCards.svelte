@@ -78,6 +78,9 @@
 	let isClickAndSwiping = $state(false);
 	let currentWordIndex = $state(0);
 	let currentWord = $derived(wordList[currentWordIndex] ?? null);
+	// Primitive keys: a refreshed word object with the same id keeps its DOM node and face.
+	const currentCardKey = $derived(currentWord ? `${currentWord.id ?? 'no-id'}-${currentWordIndex}` : '');
+	const cardKeys = $derived(wordList.map((c, i) => `${c.id ?? 'no-id'}-${i}`).join('|'));
 	let isEnded = $derived(currentWordIndex >= wordList.length);
 	const hasCards = $derived(wordList.length > 0);
 	let modalOpen = $state(false);
@@ -235,7 +238,7 @@
 
 	$effect.pre(() => {
 		// A different card starts on its question face.
-		void currentWord?.id;
+		void currentCardKey;
 		turnController?.abort();
 		isTopCardBack = false;
 	});
@@ -729,6 +732,8 @@
 		if (!cardsWrap) {
 			return;
 		}
+		// Re-attach drag handling when a card node is replaced.
+		void cardKeys;
 
 		const els = Array.from(cardsWrap.querySelectorAll<HTMLElement>('.swipe--card'));
 		const cleanups = els.map((el) => attachDrag(el));
@@ -771,7 +776,7 @@
 	{:else}
 		<div class="review-guidance sr-only" id="review-guidance">
 			{isTopCardBack
-				? 'Choose how well you remembered it with the rating buttons, keys 1 through 4, or a swipe.'
+				? 'Choose how well you remembered it with the rating buttons, keys 1 through 4, or a swipe. To see the question again, use the Show question button, or press Enter or Space on the card.'
 				: 'Reveal the answer with the Reveal meaning button, or press Enter or Space on the card.'}
 		</div>
 
@@ -830,7 +835,7 @@
 					aria-label={`${isTopCardBack && i === currentWordIndex ? 'Answer' : 'Question'} card for ${f.title}`}
 					aria-describedby={i === currentWordIndex ? description : undefined}
 					aria-keyshortcuts={i === currentWordIndex
-						? isTopCardBack ? '1 2 3 4' : 'Enter Space'
+						? isTopCardBack ? 'Enter Space 1 2 3 4' : 'Enter Space'
 						: undefined}
 					aria-hidden={i !== currentWordIndex}
 					onkeydown={(event) => handleCardKeydown(event, i)}

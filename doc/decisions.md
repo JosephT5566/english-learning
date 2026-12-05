@@ -1244,7 +1244,8 @@ Refs #123.
 
 ## 2026-12-04: Explicit reveal in owned and guest review (#129, PR 1 phase 1)
 
-Both review modes use the same one-way reveal in `SwipeCards`. Select **Reveal meaning** or
+Historical: #136 (2026-12-05, below) replaces the one-way reveal described here with a two-way
+reveal. Both review modes used the same one-way reveal in `SwipeCards`. Select **Reveal meaning** or
 press Enter or Space on the focused card. Only the answer face enables ratings. Both faces
 scroll and allow text selection. A swipe starts after clear horizontal motion with a collapsed
 selection. The stack fills the available height and retains its 400px width cap. Reduced motion
