@@ -7,24 +7,17 @@
   import { enterGuestSession } from "$lib/auth";
 
   let guestError = $state("");
-  let guestPending = $derived(
-    $authSession.kind === "guest" && $pendingReviewInfo.count > 0,
-  );
   let notice = $derived($authNotice);
   let expired = $derived(
     $authSession.kind === "expired" ||
       notice?.kind === "expired" ||
       notice?.kind === "other-tab",
   );
-  let visible = $derived(
-    guestPending || expired || notice !== null || !!guestError,
-  );
+  let visible = $derived(expired || notice !== null || !!guestError);
   let tone = $derived(
     guestError || notice?.kind === "error" ? "red" : expired ? "amber" : "blue",
   );
-  let canDismiss = $derived(
-    !guestPending && !expired && notice?.kind !== "signing-in",
-  );
+  let canDismiss = $derived(!expired && notice?.kind !== "signing-in");
   let profile = $derived(
     $authSession.kind === "authenticated" || $authSession.kind === "expired"
       ? $authSession.profile
@@ -58,10 +51,6 @@
         Sign-in was cancelled.
       {:else if notice?.kind === "signing-in"}
         <span class="spinner" aria-hidden="true"></span> Signing you in&hellip;
-      {:else if guestPending}
-        <strong>Guest practice.</strong> Progress isn't saved. {$pendingReviewInfo.count}
-        answers for {$pendingReviewInfo.email ?? "your account"} stay on this device
-        until you sign in with that account.
       {:else if notice?.kind === "pending-expired"}
         Saved answers expired and were not sent
       {:else if notice?.kind === "other-tab"}
@@ -69,8 +58,13 @@
       {:else if expired}
         <strong>Session ended.</strong>
         {#if $pendingReviewInfo.count > 0}
-          {$pendingReviewInfo.count} answers are saved here and will be sent after
-          you sign in.
+          {$pendingReviewInfo.count}
+          {$pendingReviewInfo.count === 1
+            ? "unsent answer is"
+            : "unsent answers are"} saved here. Signing in with Google discards {$pendingReviewInfo.count ===
+          1
+            ? "it"
+            : "them"}.
         {:else if page.url.pathname.includes("/assistant")}
           Sign in again to send. Your message stays in the box.
         {:else}
@@ -86,23 +80,17 @@
         >
         {notice.count} unsent answers from {notice.previousEmail ||
           "the previous account"} were removed.
-      {:else if notice?.kind === "saved"}
+      {:else if notice?.kind === "discarded"}
         <strong
           >Signed in as {profile?.name ||
             profile?.email ||
             "your account"}.</strong
         >
-        Your {notice.count} saved answers were sent.
+        {notice.count}
+        {notice.count === 1 ? "unsent answer was" : "unsent answers were"} discarded.
       {/if}
     </span>
-    {#if guestPending}
-      <button class="primary" onclick={() => signInOpen.set(true)}
-        >Sign in to send</button
-      >
-      {#if notice?.kind === "error"}<button onclick={guest}
-          >Continue as guest</button
-        >{/if}
-    {:else if expired}
+    {#if expired}
       <button class="primary" onclick={() => signInOpen.set(true)}
         >Sign in again</button
       >

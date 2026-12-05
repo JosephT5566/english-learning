@@ -364,213 +364,110 @@ describe("app-issued browser session", () => {
     expect(auth.getProfile()).toEqual(profile);
     expect(localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY)).toBe(raw);
     expect(fetch).not.toHaveBeenCalled();
-    expect(get(pending.pendingReviewReplay)).toBeNull();
     stop();
   });
-  it("same-user sign-in sends the saved exact command and publishes its validated result", async () => {
-    seed();
-    const command = pending.createPendingSubmission(7, payload);
-    pending.savePendingSubmission(command);
-    const state = {
-      review_stage: 1,
-      ease_factor: "2.50",
-      interval_days: 0,
-      last_reviewed_at: null,
-      next_review_at: "2026-11-17T00:00:00Z",
-      version: 1,
-    };
-    const result = {
-      batch_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-      reviewed_at: "2026-11-17T00:00:00Z",
-      algorithm_version: "srs-v1",
-      items: [
-        {
-          event_id: 1,
-          card_id: payload.items[0].card_id,
-          decision: "yes",
-          quality: 5,
-          previous_state: state,
-          resulting_state: { ...state, version: 2 },
-        },
-      ],
-    };
-    vi.mocked(fetch).mockImplementation(async (url) => {
-      if (String(url).endsWith("/auth/logout"))
-        return new Response(null, { status: 204 });
-      if (String(url).endsWith("/v1/reviews"))
-        expect(get(pending.pendingReviewReplay)).toEqual({
-          ownerId: 7,
-          idempotencyKey: command.idempotencyKey,
+  it.each(["guest", "expired", "fresh", "different owner"])(
+    "Google login from %s discards pending before publishing the session without sending it",
+    async (origin) => {
+      if (origin !== "fresh") seed();
+      await auth.initializeSession();
+      const command = pending.createPendingSubmission(7, payload);
+      pending.savePendingSubmission(command);
+      const submission = () =>
+        localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY);
+      const metadata = () =>
+        localStorage.getItem(pending.PENDING_REVIEW_METADATA_KEY);
+      const savedMetadata = metadata();
+      expect(savedMetadata).not.toBeNull();
+
+      if (origin === "guest") {
+        expect(auth.enterGuestSession()).toEqual({ ok: true });
+        expect(get(stores.authSession).kind).toBe("guest");
+      } else if (origin === "expired") {
+        auth.expireSession();
+        expect(get(stores.authSession).kind).toBe("expired");
+      } else {
+        expect(get(stores.authSession).kind).toBe(
+          origin === "fresh" ? "signed-out" : "authenticated",
+        );
+      }
+      expect(submission()).toBe(JSON.stringify(command));
+      expect(metadata()).toBe(savedMetadata);
+
+      const ownerId = origin === "different owner" ? 8 : 7;
+      vi.mocked(fetch)
+        .mockClear()
+        .mockImplementation(async (url) => {
+          if (String(url).endsWith("/auth/logout"))
+            return new Response(null, { status: 204 });
+          if (String(url).endsWith("/auth/session"))
+            return response(tokens("new", ownerId));
+          return response({ error: { code: "database_unavailable" } }, 503);
         });
-      return response(String(url).endsWith("/v1/reviews") ? result : tokens());
-    });
-    await auth.exchangeCredential("synthetic-google-credential");
-    const call = vi
-      .mocked(fetch)
-      .mock.calls.find(([url]) => String(url).endsWith("/v1/reviews"));
-    expect(call?.[1]?.body).toBe(JSON.stringify(command.payload));
-    expect(call?.[1]?.headers).toMatchObject({
-      "Idempotency-Key": command.idempotencyKey,
-    });
-    expect(localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY)).toBeNull();
-    expect(get(pending.pendingReviewResult)).toEqual({
-      ownerId: 7,
-      idempotencyKey: command.idempotencyKey,
-      result,
-    });
-    expect(get(stores.authNotice)).toEqual({ kind: "saved", count: 1 });
-    expect(get(pending.pendingReviewReplay)).toBeNull();
-  });
-  it("same-user re-login replays current pending work even when the prior login replay fails", async () => {
-    seed();
-    const command = pending.createPendingSubmission(7, payload);
-    pending.savePendingSubmission(command);
-    const state = {
-      review_stage: 1,
-      ease_factor: "2.50",
-      interval_days: 0,
-      last_reviewed_at: null,
-      next_review_at: "2026-11-17T00:00:00Z",
-      version: 1,
-    };
-    const result = {
-      batch_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-      reviewed_at: "2026-11-17T00:00:00Z",
-      algorithm_version: "srs-v1",
-      items: [
-        {
-          event_id: 1,
-          card_id: payload.items[0].card_id,
-          decision: "yes",
-          quality: 5,
-          previous_state: state,
-          resulting_state: { ...state, version: 2 },
-        },
-      ],
-    };
-    let finishOld!: (value: Response) => void;
-    let finishNew!: (value: Response) => void;
-    let sessions = 0;
-    const reviews: RequestInit[] = [];
-    vi.mocked(fetch).mockImplementation(async (url, init) => {
-      if (String(url).endsWith("/auth/logout"))
-        return new Response(null, { status: 204 });
-      if (String(url).endsWith("/auth/session"))
-        return response(tokens(++sessions === 1 ? "first" : "second"));
-      reviews.push(init!);
-      if (reviews.length === 1)
-        return new Promise<Response>((resolve) => {
-          finishOld = resolve;
-        });
-      return new Promise<Response>((resolve) => {
-        finishNew = resolve;
+      const pendingAtSignIn: Array<Array<string | null>> = [];
+      const stop = stores.authSession.subscribe((session) => {
+        if (session.kind === "authenticated" && session.profile.id === ownerId)
+          pendingAtSignIn.push([submission(), metadata()]);
       });
-    });
-    const firstLogin = auth.exchangeCredential("first-synthetic-credential");
-    await vi.waitFor(() => expect(finishOld).toBeTypeOf("function"));
-    const secondLogin = auth.exchangeCredential("second-synthetic-credential");
-    await vi.waitFor(() => expect(finishNew).toBeTypeOf("function"));
-    expect(auth.getTokenIfValid()).toBe("ela_second");
-    finishOld(
-      response(
-        {
-          error: {
-            code: "database_unavailable",
-            message: "Unavailable",
-            retryable: true,
-            request_id: "test-request",
-          },
-        },
-        503,
-      ),
-    );
-    await firstLogin;
-    expect(get(pending.pendingReviewReplay)).toEqual({
-      ownerId: 7,
-      idempotencyKey: command.idempotencyKey,
-    });
-    expect(localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY)).toBe(
-      JSON.stringify(command),
-    );
-    finishNew(response(result));
-    await secondLogin;
-    expect(reviews).toHaveLength(2);
-    for (const request of reviews) {
-      expect(request.body).toBe(JSON.stringify(command.payload));
-      expect(request.headers).toMatchObject({
-        "Idempotency-Key": command.idempotencyKey,
+      try {
+        await googleSignIn(profile.email);
+      } finally {
+        stop();
+      }
+      expect(get(stores.authSession)).toMatchObject({
+        kind: "authenticated",
+        profile: { id: ownerId },
       });
-    }
-    expect(localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY)).toBeNull();
-    expect(get(pending.pendingReviewResult)).toEqual({
-      ownerId: 7,
-      idempotencyKey: command.idempotencyKey,
-      result,
-    });
-    expect(auth.getTokenIfValid()).toBe("ela_second");
-    expect(get(stores.authSession).kind).toBe("authenticated");
-    expect(get(pending.pendingReviewReplay)).toBeNull();
-  });
-  it("failed replay releases the active command and retains the exact pending submission", async () => {
-    seed();
-    const command = pending.createPendingSubmission(7, payload);
-    pending.savePendingSubmission(command);
-    const activity: unknown[] = [];
-    const stop = pending.pendingReviewReplay.subscribe((value) =>
-      activity.push(value),
-    );
-    vi.mocked(fetch).mockImplementation(async (url) => {
-      if (String(url).endsWith("/auth/logout"))
-        return new Response(null, { status: 204 });
-      if (String(url).endsWith("/auth/session")) return response(tokens());
-      expect(get(pending.pendingReviewReplay)).toEqual({
-        ownerId: 7,
-        idempotencyKey: command.idempotencyKey,
-      });
-      return response(
-        {
-          error: {
-            code: "database_unavailable",
-            message: "Unavailable",
-            retryable: true,
-            request_id: "test-request",
-          },
-        },
-        503,
+      expect
+        .soft(fetch)
+        .not.toHaveBeenCalledWith(
+          "https://api.example.test/v1/reviews",
+          expect.anything(),
+        );
+      expect.soft(pendingAtSignIn).toEqual([[null, null]]);
+      expect.soft(submission()).toBeNull();
+      expect.soft(metadata()).toBeNull();
+      expect(get(stores.authNotice)).toEqual({ kind: "discarded", count: 1 });
+    },
+  );
+
+  it.each(["refresh", "failed Google login"])(
+    "%s preserves the exact pending submission and metadata",
+    async (action) => {
+      seed();
+      await auth.initializeSession();
+      const command = pending.createPendingSubmission(7, payload);
+      pending.savePendingSubmission(command);
+      const metadata = localStorage.getItem(
+        pending.PENDING_REVIEW_METADATA_KEY,
       );
-    });
-    await auth.exchangeCredential("synthetic-credential");
-    expect(activity).toEqual([
-      null,
-      { ownerId: 7, idempotencyKey: command.idempotencyKey },
-      null,
-    ]);
-    expect(localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY)).toBe(
-      JSON.stringify(command),
-    );
-    expect(get(pending.pendingReviewResult)).toBeNull();
-    stop();
-  });
-  it("different internal user id clears prior answers and reports their count without sending them", async () => {
-    seed();
-    pending.savePendingSubmission(pending.createPendingSubmission(7, payload));
-    vi.mocked(fetch).mockImplementation(async (url) =>
-      String(url).endsWith("/auth/logout")
-        ? new Response(null, { status: 204 })
-        : response(tokens("other", 8)),
-    );
-    await auth.exchangeCredential("synthetic-other-credential");
-    expect(localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY)).toBeNull();
-    expect(get(stores.authNotice)).toMatchObject({
-      kind: "account-changed",
-      count: 1,
-    });
-    expect(
-      vi
-        .mocked(fetch)
-        .mock.calls.some(([url]) => String(url).endsWith("/v1/reviews")),
-    ).toBe(false);
-  });
+      expect(metadata).not.toBeNull();
+      vi.mocked(fetch).mockClear();
+      if (action === "refresh") {
+        vi.mocked(fetch).mockResolvedValue(response(tokens("refreshed")));
+        expect(await auth.refreshSession()).toBe("ela_refreshed");
+        expect(get(stores.authSession).kind).toBe("authenticated");
+      } else {
+        vi.mocked(fetch).mockImplementation(async (url) =>
+          String(url).endsWith("/auth/logout")
+            ? new Response(null, { status: 204 })
+            : response({ error: { code: "database_unavailable" } }, 503),
+        );
+        await googleSignIn(profile.email);
+        expect(get(stores.authNotice)).toEqual({ kind: "error" });
+      }
+      expect(localStorage.getItem(pending.PENDING_REVIEW_STORAGE_KEY)).toBe(
+        JSON.stringify(command),
+      );
+      expect(localStorage.getItem(pending.PENDING_REVIEW_METADATA_KEY)).toBe(
+        metadata,
+      );
+      expect(fetch).not.toHaveBeenCalledWith(
+        "https://api.example.test/v1/reviews",
+        expect.anything(),
+      );
+    },
+  );
   it("guest never extends the 24-hour pending TTL and announces unsent expiry once", async () => {
     vi.useFakeTimers();
     const started = Date.now();

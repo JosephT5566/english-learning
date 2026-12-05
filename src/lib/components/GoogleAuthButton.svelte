@@ -1,10 +1,19 @@
 <script lang="ts">
   import { base } from "$app/paths";
   import { beginGoogleSignIn } from "$lib/auth";
+  import { pendingReviewInfo } from "$lib/review/pending";
   import { authNotice } from "$lib/stores/auth";
 
   let signingIn = $derived($authNotice?.kind === "signing-in");
 </script>
+
+{#if $pendingReviewInfo.count > 0}
+  <p class="text-sm">
+    {$pendingReviewInfo.count}
+    {$pendingReviewInfo.count === 1 ? "unsent answer" : "unsent answers"} on this
+    device will be discarded when you sign in.
+  </p>
+{/if}
 
 <button
   type="button"

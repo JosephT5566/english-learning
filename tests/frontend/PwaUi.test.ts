@@ -220,3 +220,26 @@ it("omits the guest caption online", async () => {
   ).toHaveClass("sr-only");
   expect(screen.queryByText(/Offline ·/)).not.toBeInTheDocument();
 });
+
+it("warns at sign-out that unsent answers stay on this device until Google sign-in discards them", async () => {
+  authSession.set({
+    kind: "authenticated",
+    profile: { id: 1, email: "a@example.test" },
+  });
+  pendingReviewInfo.set({
+    count: 3,
+    ownerId: 1,
+    email: "a@example.test",
+    expiresAt: Date.now() + 10000,
+  });
+  render(Header);
+  await fireEvent.click(screen.getByRole("button", { name: /account menu/i }));
+  await fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Sign out" }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Sign out?" });
+  expect(dialog).toHaveTextContent(/3 (?:unsent )?answers/);
+  expect(dialog).toHaveTextContent(/stay on this device/i);
+  expect.soft(dialog).toHaveTextContent(/signing in with Google.*discard/i);
+  expect(dialog).not.toHaveTextContent(/will be sent only when you sign in/i);
+});

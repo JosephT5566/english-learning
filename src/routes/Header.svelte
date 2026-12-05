@@ -175,9 +175,12 @@
     <Dialog.Content class="account-dialog">
       <Dialog.Title>Sign out?</Dialog.Title>
       <Dialog.Description
-        >{$pendingReviewInfo.count} answers are not sent yet. They stay on this device
-        and will be sent only when you sign in with the same account. Signing in
-        with a different account will clear them.</Dialog.Description
+        >{$pendingReviewInfo.count}
+        {$pendingReviewInfo.count === 1
+          ? "unsent answer will"
+          : "unsent answers will"}
+        stay on this device. Signing in with Google again will discard
+        {$pendingReviewInfo.count === 1 ? "it" : "them"} without sending.</Dialog.Description
       >
       <button class="account-dialog-close" onclick={() => void confirmSignOut()}
         >Sign out</button

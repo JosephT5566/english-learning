@@ -443,7 +443,7 @@ Review update payload shape is:
 4. Each answered back face emits only `card_id`, `decision`, and the due response's
    `review_state.version`; no scheduling value is calculated in the browser.
 5. Authenticated answers are saved locally under the internal user id as they are graded, keeping
-   the original 24-hour deadline. Submission/replay locks the exact body/key against further edits.
+   the original 24-hour deadline. Submission locks the exact body/key against further edits.
    The client sends it to `POST /v1/reviews` with the same `Idempotency-Key` on retry.
 6. Network, authentication, retryable provider/database, and ambiguous response failures do not
    produce success. Eligible manual retries reuse the persisted body/key pair.
@@ -613,16 +613,14 @@ sequenceDiagram
   Terminal refresh contention is retryable without discarding the exact pending write.
 - Explicit sign-out attempts logout, clears local memory/refresh/profile and returns home. Another tab stays on its current page with the signed-out-elsewhere
   bar. Pending answers remain. Only sign-out with pending answers warns first, including count
-  and the same-account/different-account consequences; there is no general confirmation.
+  and the effect of the next Google sign-in. There is no general confirmation.
 - Account change means sign out then sign in, with no Switch account item. If an exchange arrives
   while an old refresh exists, it logs out that session first. Generation/owner guards isolate
-  asynchronous completions. Review/pending state uses the internal id; different id clears the
-  old command and reports its count, while explicit same-user sign-in sends the preserved exact
-  command. Old subject-keyed pending format is discarded once. Ordinary silent refresh does not
-  repeatedly auto-submit pending work.
-- Replay owns an immutable pending command before awaiting HTTP; grading/submission are locked.
-  Success clears only the same key and payload; ambiguous failure offers exact Retry rather than
-  editing an already-sent key. A new login generation cannot join or be cleared by an older replay.
+  asynchronous completions. Successful Google sign-in clears the pending command and metadata
+  locally before publishing the session. The client shows the discarded count and starts the
+  next review from due cards. Ordinary silent refresh retains pending work for manual Retry.
+  Refresh to a different internal id clears the former owner's command and reports the count.
+  Old subject-keyed pending format is discarded once.
 - SSE authenticates through the normal dependency before opening. The browser refreshes access
   within a 30-second margin before starting, and retries one pre-open 401 once after refresh.
   Expiry mid-stream does not terminate an already authenticated stream; owner change/unmount
@@ -633,10 +631,9 @@ sequenceDiagram
 - Guest entry first drops app credentials, retains profile/pending, selects the existing fixed
   30-minute sessionStorage marker and navigates base-aware to `/review`. Re-entering after failed
   sign-in does not renew a live deadline. Guest code never reads/writes pending answer bodies or
-  owner APIs; separate count/owner/email/deadline metadata supports the non-dismissible Sign in
-  to send bar. The 24-hour pending deadline is not extended; expired unsent answers announce once
-  on the next load. Guest header has a visible Sign in pill, menu-only time and Leave guest
-  practice; leaving retains pending and returns to signed-out home.
+  owner APIs. Count metadata supplies the Google sign-in warning. The 24-hour pending deadline
+  is not extended. Expired unsent answers announce once on the next load. Guest header has a visible
+  Sign in pill, menu-only time and Leave guest practice. Guest exit and expiry retain pending.
 
 ### Threats, mitigations and limits
 
@@ -1048,7 +1045,7 @@ through single-flight refresh. The 10-second auth deadline starts in the root la
 the entry bundle loads. If startup finishes or hits the deadline while initializing with a stored
 refresh, it sets `authOffline` and retains the token. In-flight refresh can still complete after
 the deadline. A pending Google exchange is fenced at the deadline before any unsent session POST,
-and a late response cannot establish a session or replay reviews. The callback handler strips the
+and a late response cannot establish a session. The callback handler strips the
 fragment when it runs after the entry bundle loads. The inline launch shell has a separate 15-second
 bootstrap watchdog that stops the spinner and shows a static retry if hydration has yet to remove
 the shell. An outage after navigation to `accounts.google.com` shows the browser or provider page.

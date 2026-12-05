@@ -21,7 +21,7 @@ export type AuthNotice =
   | { kind: "other-tab" }
   | { kind: "error"; email?: string }
   | { kind: "account-changed"; count: number; previousEmail?: string }
-  | { kind: "saved"; count: number }
+  | { kind: "discarded"; count: number }
   | { kind: "pending-expired" };
 
 export const authSession = writable<AuthSession>({ kind: "initializing" });

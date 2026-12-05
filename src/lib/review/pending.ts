@@ -1,5 +1,5 @@
 import { get, writable } from "svelte/store";
-import type { ReviewResult, ReviewSubmission } from "../api/contracts";
+import type { ReviewSubmission } from "../api/contracts";
 
 export const PENDING_REVIEW_STORAGE_KEY = "pending_review_submission_v2";
 export const PENDING_REVIEW_TTL_MS = 24 * 60 * 60 * 1000;
@@ -30,15 +30,6 @@ const emptyInfo: PendingReviewInfo = {
   expiresAt: null,
 };
 export const pendingReviewInfo = writable<PendingReviewInfo>({ ...emptyInfo });
-export const pendingReviewReplay = writable<{
-  ownerId: number;
-  idempotencyKey: string;
-} | null>(null);
-export const pendingReviewResult = writable<{
-  ownerId: number;
-  idempotencyKey: string;
-  result: ReviewResult;
-} | null>(null);
 let guestMode = false;
 
 export function setPendingGuestMode(value: boolean) {
