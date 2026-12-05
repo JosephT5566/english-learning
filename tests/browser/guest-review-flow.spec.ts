@@ -87,6 +87,42 @@ async function answerBatch(page: Page) {
   ).toBeVisible();
 }
 
+test("guest flips back with Show question and Enter, then reveals and rates", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await enterGuest(page);
+  const active = page.locator('.swipe--card[aria-hidden="false"]');
+  const reveal = page.locator("#reveal-meaning");
+  const showQuestion = page.locator("#show-question");
+  const answer = page.getByRole("button", { name: "Knew it", exact: true });
+
+  for (const control of ["button", "Enter"]) {
+    await reveal.click();
+    await expect(answer).toBeEnabled();
+    await expect(active).toHaveAttribute("data-reveal", "css");
+    if (control === "button") {
+      await showQuestion.click();
+    } else {
+      await expect(active).toBeFocused();
+      await active.press("Enter");
+    }
+    await expect(active).toHaveAccessibleName(/^Question card for /);
+    await expect(active).toHaveAttribute("data-reveal", "css");
+    await expect(reveal).toBeEnabled();
+    await expect(answer).toHaveCount(0);
+    await expect(showQuestion).toHaveCount(0);
+  }
+
+  await reveal.click();
+  await answer.click();
+  await expect(page.locator(".swipe--card").first()).toHaveAttribute(
+    "data-removed",
+    "1",
+  );
+  await expect(reveal).toBeEnabled();
+});
+
 for (const width of [1280, 390]) {
   test(`guest temporary batch preserves private state and uses a single static GET at ${width}px`, async ({
     page,

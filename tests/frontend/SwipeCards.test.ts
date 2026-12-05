@@ -51,6 +51,31 @@ const card: DueCard = {
   },
 };
 
+const ratingNames = ["Forgot", "Hard", "Almost", "Knew it"];
+
+function showQuestionButton() {
+  return screen.getByRole("button", { name: "Show question" });
+}
+
+async function expectSwipeLocked(surface: HTMLElement) {
+  const capture = vi.fn();
+  Object.defineProperties(surface, {
+    setPointerCapture: { value: capture, configurable: true },
+    hasPointerCapture: { value: () => true, configurable: true },
+    releasePointerCapture: { value: vi.fn(), configurable: true },
+  });
+  for (const [type, clientX] of [
+    ["pointerdown", 0],
+    ["pointermove", 300],
+    ["pointerup", 300],
+  ] as const) {
+    const event = new MouseEvent(type, { bubbles: true, clientX });
+    Object.defineProperty(event, "pointerId", { value: 1 });
+    await fireEvent(surface, event);
+  }
+  expect(capture).not.toHaveBeenCalled();
+}
+
 describe("SwipeCards", () => {
   it("displays a preserved legacy part-of-speech label instead of canonical other", () => {
     const importedCard: DueCard = {
@@ -98,40 +123,113 @@ describe("SwipeCards", () => {
   });
 
   it.each(["button", "Enter", " "])(
-    "reveals once using %j",
+    "flips both ways repeatedly with %j and only answers on the back",
     async (control) => {
       const onAnswer = vi.fn();
       const { container } = render(SwipeCards, {
-        props: { wordList: [toOwnedStudyCard(card)], onAnswer },
+        props: {
+          wordList: [
+            toOwnedStudyCard(card),
+            { ...toOwnedStudyCard(card), id: "next", term: "next term" },
+          ],
+          onAnswer,
+        },
       });
       const surface = container.querySelector<HTMLElement>(".swipe--card")!;
-      const ratings = ["Forgot", "Hard", "Almost", "Knew it"];
-      surface.focus();
-      for (const key of ["1", "2", "3", "4"]) {
-        await fireEvent.keyDown(surface, { key });
-      }
-      expect(onAnswer).not.toHaveBeenCalled();
-      for (const name of ratings) {
-        expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
-      }
-      if (control === "button") {
-        await fireEvent.click(
+
+      async function expectLockedFront() {
+        expect(surface).not.toHaveClass("is-back");
+        for (const key of ["1", "2", "3", "4"]) {
+          await fireEvent.keyDown(surface, { key });
+        }
+        await expectSwipeLocked(surface);
+        expect(onAnswer).not.toHaveBeenCalled();
+        for (const name of [...ratingNames, "Show question"]) {
+          expect(
+            screen.queryByRole("button", { name }),
+          ).not.toBeInTheDocument();
+        }
+        expect(
           screen.getByRole("button", { name: "Reveal meaning" }),
-        );
-      } else {
-        await fireEvent.keyDown(surface, { key: control });
+        ).toBeEnabled();
+        expect(surface).toHaveAccessibleName(`Question card for ${card.term}`);
+        expect(surface).toHaveAttribute("aria-keyshortcuts", "Enter Space");
+        expect(
+          screen.getByText(/Reveal the answer with the Reveal meaning button/),
+        ).toHaveClass("sr-only");
       }
-      expect(surface).toHaveFocus();
-      expect(surface).toHaveAttribute("data-reveal", "css");
+
+      async function reveal() {
+        if (control === "button") {
+          await fireEvent.click(
+            screen.getByRole("button", { name: "Reveal meaning" }),
+          );
+        } else {
+          await fireEvent.keyDown(surface, { key: control });
+        }
+        expect(surface).toHaveFocus();
+        expect(surface).toHaveAttribute("data-reveal", "css");
+        expect(surface).toHaveAccessibleName(`Answer card for ${card.term}`);
+        expect(
+          screen.queryByRole("button", { name: "Reveal meaning" }),
+        ).not.toBeInTheDocument();
+        for (const name of ratingNames) {
+          expect(screen.getByRole("button", { name })).toBeEnabled();
+        }
+      }
+
+      surface.focus();
+      await expectLockedFront();
+      for (let count = 0; count < 2; count++) {
+        await reveal();
+        const back = surface.querySelector(".card-back h2")!;
+        for (const key of ["Enter", " "]) {
+          await fireEvent.keyDown(back, { key });
+          expect(surface).toHaveAccessibleName(`Answer card for ${card.term}`);
+        }
+        if (control === "button") {
+          const showQuestion = showQuestionButton();
+          expect(showQuestion).toHaveAttribute("id", "show-question");
+          expect(showQuestion).toBeEnabled();
+          expect(container.querySelector(".swipe--buttons")).toContainElement(
+            showQuestion,
+          );
+          for (const name of ratingNames) {
+            const rating = screen.getByRole("button", { name });
+            expect(
+              rating.compareDocumentPosition(showQuestion) &
+                Node.DOCUMENT_POSITION_FOLLOWING,
+            ).toBeTruthy();
+          }
+          showQuestion.focus();
+          await fireEvent.click(showQuestion);
+        } else {
+          await fireEvent.keyDown(surface, { key: control });
+        }
+        expect(surface).toHaveFocus();
+        expect(surface).toHaveAttribute("data-reveal", "css");
+        await expectLockedFront();
+        expect(
+          screen.getByText(`Question shown again for ${card.term}.`),
+        ).toHaveAttribute("aria-live", "polite");
+      }
+
+      await reveal();
+      await fireEvent.keyDown(surface, { key: "4" });
+      await waitFor(() =>
+        expect(onAnswer).toHaveBeenCalledExactlyOnceWith({
+          cardId: card.id,
+          decision: "yes",
+        }),
+      );
+      await waitFor(() => expect(surface).toHaveAttribute("data-removed", "1"));
+      await fireEvent.keyDown(surface, { key: "Enter" });
+      await fireEvent.keyDown(surface, { key: " " });
+      expect(surface).toHaveClass("is-back");
       expect(
-        screen.queryByRole("button", { name: "Reveal meaning" }),
+        screen.queryByRole("button", { name: "Show question" }),
       ).not.toBeInTheDocument();
-      for (const name of ratings) {
-        expect(screen.getByRole("button", { name })).toBeEnabled();
-      }
-      expect(await fireEvent.keyDown(surface, { key: "Enter" })).toBe(true);
-      expect(await fireEvent.keyDown(surface, { key: " " })).toBe(true);
-      expect(surface).toHaveAccessibleName(`Answer card for ${card.term}`);
+      expect(onAnswer).toHaveBeenCalledOnce();
     },
   );
 
@@ -434,6 +532,63 @@ it("keeps the revealed card viewable but blocks grading after session expiry", a
   expect(surface).not.toHaveAttribute("data-removed");
 });
 
+it("allows flip-back while ratings are disabled", async () => {
+  const onAnswer = vi.fn();
+  render(SwipeCards, {
+    wordList: [toOwnedStudyCard(card)],
+    answerDisabled: true,
+    onAnswer,
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Reveal meaning" }));
+  for (const name of ratingNames) {
+    expect(screen.getByRole("button", { name })).toBeDisabled();
+  }
+  const showQuestion = showQuestionButton();
+  expect(showQuestion).toBeEnabled();
+  await fireEvent.click(showQuestion);
+  const question = screen.getByRole("group", {
+    name: "Question card for resilient",
+  });
+  await fireEvent.keyDown(question, { key: "4" });
+  await expectSwipeLocked(question);
+  expect(onAnswer).not.toHaveBeenCalled();
+});
+
+it("closes the More Info modal on flip-back", async () => {
+  const { container } = render(SwipeCards, {
+    wordList: [
+      toOwnedStudyCard({ ...card, supplementary_note: "Private explanation" }),
+    ],
+  });
+  const dialog = container.querySelector("dialog")!;
+  // jsdom lacks the native dialog methods.
+  Object.defineProperties(dialog, {
+    showModal: {
+      value: () => {
+        dialog.open = true;
+      },
+    },
+    close: {
+      value: () => {
+        dialog.open = false;
+      },
+    },
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Reveal meaning" }));
+  const showQuestion = showQuestionButton();
+  await fireEvent.click(
+    screen.getByRole("button", { name: "Open supplementary info" }),
+  );
+  try {
+    expect(dialog).toHaveAttribute("open");
+    expect(dialog).toHaveTextContent("Private explanation");
+    await fireEvent.click(showQuestion);
+    expect(dialog).not.toHaveAttribute("open");
+  } finally {
+    if (dialog.open) await fireEvent.click(dialog);
+  }
+});
+
 const dialogue = {
   card_id: card.id,
   kind: "dialogue",
@@ -705,6 +860,34 @@ it.each(["fallback", "ready"] as const)(
   },
 );
 
+it("keeps the first contextual scene through flip-back and another reveal", async () => {
+  const { front, rerender } = scene(dialogue, {}, "ready");
+  expect(front).toHaveTextContent("Ready?");
+  await fireEvent.click(screen.getByRole("button", { name: "Reveal meaning" }));
+  await fireEvent.click(showQuestionButton());
+  await rerender({
+    contexts: {
+      [card.id]: {
+        ...dialogue,
+        content: {
+          ...dialogue.content,
+          turns: [
+            { speaker: "C", text: "New scene" },
+            dialogue.content.turns[1],
+          ],
+        },
+      },
+    },
+  });
+  for (const name of ["Reveal meaning", "Show question"]) {
+    expect(front).toHaveTextContent("Ready?");
+    expect(front).not.toHaveTextContent("New scene");
+    await fireEvent.click(screen.getByRole("button", { name }));
+  }
+  expect(front).toHaveTextContent("Ready?");
+  expect(front).not.toHaveTextContent("New scene");
+});
+
 const pageTurnMocks = vi.hoisted(() => ({
   loadRasterizer: vi.fn(),
   loadRenderer: vi.fn(),
@@ -728,11 +911,14 @@ describe("SwipeCards page turn", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
       () => (webgl ? Object.create(null) : null),
     );
-    const { container, unmount } = render(SwipeCards, {
-      props: { wordList: [toOwnedStudyCard(card)], pageTurn },
+    const onAnswer = vi.fn();
+    const { container, rerender, unmount } = render(SwipeCards, {
+      props: { wordList: [toOwnedStudyCard(card)], pageTurn, onAnswer },
     });
     return {
       container,
+      onAnswer,
+      rerender,
       unmount,
       front: container.querySelector(".card-front"),
       cardEl: screen.getByRole("group", {
@@ -760,12 +946,19 @@ describe("SwipeCards page turn", () => {
     ["WebGL unavailable", { webgl: false }, "instant"],
     ["guest review", { pageTurn: false }, "css"],
   ] as const)(
-    "reveals without animation modules for %s",
+    "flips both ways without animation modules for %s",
     async (_, options, method) => {
       const { cardEl, revealButton } = setup(options);
       await fireEvent.click(revealButton);
       expect(screen.getByRole("button", { name: "Knew it" })).toBeEnabled();
       expect(cardEl).toHaveAttribute("data-reveal", method);
+      await fireEvent.click(showQuestionButton());
+      expect(cardEl).toHaveAttribute("data-reveal", method);
+      expect(cardEl).not.toHaveClass("is-back");
+      expect(
+        screen.getByRole("button", { name: "Reveal meaning" }),
+      ).toBeEnabled();
+      expect(pageTurnMocks.playPageTurn).not.toHaveBeenCalled();
       expect(pageTurnMocks.loadRasterizer).not.toHaveBeenCalled();
       expect(pageTurnMocks.loadRenderer).not.toHaveBeenCalled();
     },
@@ -796,6 +989,9 @@ describe("SwipeCards page turn", () => {
       "aria-hidden",
       "true",
     );
+    const forwardOptions = pageTurnMocks.playPageTurn.mock.calls[0][2];
+    expect(forwardOptions).toHaveProperty("direction", "forward");
+    expect(forwardOptions).not.toHaveProperty("durationMs");
     expect(revealButton).toBeDisabled();
     expect(
       screen.queryByRole("button", { name: "Knew it" }),
@@ -810,6 +1006,178 @@ describe("SwipeCards page turn", () => {
     expect(cardEl.querySelector("canvas")).toBeNull();
     expect(cardEl).toHaveFocus();
   });
+
+  async function revealBeforeReverseTurn() {
+    const view = setup();
+    await fireEvent.click(view.revealButton);
+    await screen.findByRole("button", { name: "Knew it" });
+    pageTurnMocks.playPageTurn.mockClear();
+    pageTurnMocks.snapshotFace.mockClear();
+    return { ...view, showQuestion: showQuestionButton() };
+  }
+
+  it("keeps the back visible and ignores all controls during one reverse turn", async () => {
+    const { cardEl, front, onAnswer, showQuestion } =
+      await revealBeforeReverseTurn();
+    Object.defineProperties(cardEl, {
+      clientWidth: { value: 320 },
+      clientHeight: { value: 420 },
+    });
+    let finish = () => {};
+    pageTurnMocks.playPageTurn.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await fireEvent.click(showQuestion);
+    await waitFor(() =>
+      expect(pageTurnMocks.playPageTurn).toHaveBeenCalledOnce(),
+    );
+    const canvas = cardEl.querySelector("canvas");
+    expect(canvas).toHaveAttribute("aria-hidden", "true");
+    expect(pageTurnMocks.snapshotFace).toHaveBeenCalledExactlyOnceWith(front);
+    expect(pageTurnMocks.snapshotFace).toHaveBeenCalledBefore(
+      pageTurnMocks.playPageTurn,
+    );
+    expect(pageTurnMocks.playPageTurn).toHaveBeenCalledWith(
+      canvas,
+      pageTurnMocks.snapshotFace.mock.results[0].value,
+      expect.objectContaining({
+        width: cardEl.clientWidth,
+        height: cardEl.clientHeight,
+        signal: expect.any(AbortSignal),
+        direction: "reverse",
+      }),
+    );
+    expect(cardEl).toHaveClass("is-back");
+    expect(cardEl).toHaveAttribute("data-turning", "true");
+    expect(showQuestion).toBeDisabled();
+    await fireEvent.click(showQuestion);
+    for (const name of [...ratingNames, "Reveal meaning"]) {
+      const button = screen.queryByRole("button", { name });
+      if (button) {
+        expect(button).toBeDisabled();
+        await fireEvent.click(button);
+      }
+    }
+    for (const key of ["Enter", " ", "1", "2", "3", "4"]) {
+      await fireEvent.keyDown(cardEl, { key });
+    }
+    await expectSwipeLocked(cardEl);
+    expect(onAnswer).not.toHaveBeenCalled();
+    expect(pageTurnMocks.playPageTurn).toHaveBeenCalledOnce();
+    expect(pageTurnMocks.snapshotFace).toHaveBeenCalledOnce();
+
+    finish();
+    expect(
+      await screen.findByRole("button", { name: "Reveal meaning" }),
+    ).toBeEnabled();
+    expect(cardEl).toHaveAttribute("data-reveal", "page-turn");
+    expect(cardEl).not.toHaveAttribute("data-turning");
+    expect(cardEl).not.toHaveClass("is-back");
+    expect(canvas).not.toBeInTheDocument();
+    expect(cardEl.querySelector("canvas")).toBeNull();
+    for (const name of [...ratingNames, "Show question"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    expect(cardEl).toHaveFocus();
+  });
+
+  it.each(["snapshotFace", "playPageTurn"] as const)(
+    "flips back instantly when %s fails",
+    async (step) => {
+      const { cardEl, showQuestion } = await revealBeforeReverseTurn();
+      pageTurnMocks[step].mockRejectedValueOnce(
+        new Error("Reverse animation failed"),
+      );
+      await fireEvent.click(showQuestion);
+      expect(
+        await screen.findByRole("button", { name: "Reveal meaning" }),
+      ).toBeEnabled();
+      expect(pageTurnMocks[step]).toHaveBeenCalledOnce();
+      expect(cardEl).toHaveAttribute("data-reveal", "instant");
+      expect(cardEl).not.toHaveClass("is-back");
+      expect(cardEl).not.toHaveAttribute("data-turning");
+      expect(cardEl.querySelector("canvas")).toBeNull();
+    },
+  );
+
+  it("flips back instantly if the front snapshot times out", async () => {
+    const { cardEl, showQuestion } = await revealBeforeReverseTurn();
+    vi.useFakeTimers();
+    let finishSnapshot = () => {};
+    pageTurnMocks.snapshotFace.mockReturnValueOnce(
+      new Promise<HTMLCanvasElement>((resolve) => {
+        finishSnapshot = () => resolve(document.createElement("canvas"));
+      }),
+    );
+    try {
+      await fireEvent.click(showQuestion);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(pageTurnMocks.snapshotFace).toHaveBeenCalledOnce();
+      expect(pageTurnMocks.playPageTurn).not.toHaveBeenCalled();
+      expect(cardEl).toHaveAttribute("data-reveal", "instant");
+      expect(cardEl).not.toHaveAttribute("data-turning");
+      expect(cardEl).not.toHaveClass("is-back");
+      expect(cardEl.querySelector("canvas")).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Reveal meaning" }),
+      ).toBeEnabled();
+    } finally {
+      finishSnapshot();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["unmount", "top card replacement"] as const)(
+    "aborts a running reverse turn on %s",
+    async (change) => {
+      const { cardEl, onAnswer, rerender, showQuestion, unmount } =
+        await revealBeforeReverseTurn();
+      pageTurnMocks.playPageTurn.mockImplementation(
+        (_canvas, _snapshot, { signal }: { signal: AbortSignal }) =>
+          new Promise<void>((_, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), {
+              once: true,
+            });
+          }),
+      );
+      await fireEvent.click(showQuestion);
+      await waitFor(() =>
+        expect(pageTurnMocks.playPageTurn).toHaveBeenCalledOnce(),
+      );
+      const signal = pageTurnMocks.playPageTurn.mock.calls[0][2].signal;
+      expect(signal.aborted).toBe(false);
+      if (change === "unmount") {
+        unmount();
+      } else {
+        await rerender({
+          wordList: [
+            {
+              ...toOwnedStudyCard(card),
+              id: "replacement",
+              term: "another term",
+            },
+          ],
+        });
+        const replacement = screen.getByRole("group", {
+          name: "Question card for another term",
+        });
+        expect(replacement).not.toHaveClass("is-back");
+        expect(replacement.querySelector("canvas")).toBeNull();
+      }
+      await waitFor(() => {
+        expect(signal.aborted).toBe(true);
+        expect(cardEl.querySelector("canvas")).toBeNull();
+        if (change === "top card replacement") {
+          expect(
+            screen.getByRole("button", { name: "Reveal meaning" }),
+          ).toBeEnabled();
+        }
+      });
+      expect(onAnswer).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not pull focus back when the user moved elsewhere during the turn", async () => {
     let finish = () => {};
