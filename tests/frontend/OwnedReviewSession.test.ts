@@ -121,7 +121,7 @@ function due(
     items: cards,
     next_cursor: null,
     dialogues: {
-      prompt_version: "dialogue-v2",
+      prompt_version: "dialogue-v3",
       code,
       items,
       deferred_card_ids: deferred,
@@ -140,7 +140,7 @@ function pendingPost() {
   );
   return {
     resolve: (items: unknown[]) =>
-      resolve({ items, code: null, prompt_version: "dialogue-v2" }),
+      resolve({ items, code: null, prompt_version: "dialogue-v3" }),
     reject: (e: unknown) => reject(e),
   };
 }

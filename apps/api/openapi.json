@@ -1331,6 +1331,67 @@
         "title": "CardUpdate",
         "type": "object"
       },
+      "Credit": {
+        "additionalProperties": false,
+        "properties": {
+          "episode": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episode"
+          },
+          "kind": {
+            "enum": [
+              "film",
+              "tv"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "season": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season"
+          },
+          "work_title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Work Title",
+            "type": "string"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "minimum": 1888.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "work_title",
+          "kind"
+        ],
+        "title": "Credit",
+        "type": "object"
+      },
       "Deck": {
         "properties": {
           "archived_at": {
@@ -1532,6 +1593,16 @@
       "DialogueContent": {
         "additionalProperties": false,
         "properties": {
+          "credit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Credit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "target_spans": {
             "items": {
               "$ref": "#/components/schemas/TurnSpan"
@@ -3198,6 +3269,16 @@
       "SentencesContent": {
         "additionalProperties": false,
         "properties": {
+          "credit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Credit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "sentences": {
             "items": {
               "maxLength": 240,

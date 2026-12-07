@@ -268,7 +268,8 @@ The response returns `prompt_version`, a nullable `code` and `items` in request 
 Each item carries its own `generated_on` (Asia/Taipei date, null for fallback), since a
 batch can mix generation dates. The maintainer confirmed that the envelope omits
 `generated_on`. Valid items carry `kind` and `content` with English turns or sentences
-and target spans. The API uses `dialogue-v2` for cache lookups and discards any stray
+and target spans, with optional film or TV `content.credit`. The API uses `dialogue-v3`
+for cache lookups and discards invalid credit and any stray
 `translation` key in provider output before validating the item. The frontend ignores
 the extra key in older payloads. Rejected items
 fall back to the saved example and translation, or to the term when no example exists.

@@ -91,7 +91,7 @@ def test_sync_cache_and_deferred_post(api_client, provider, migrated_database_en
     configure(api_client, due_dialogue_sync_count=2)
     answer(second, first)
     batch = enriched(api_client)
-    assert batch["code"] is None and batch["prompt_version"] == "dialogue-v2"
+    assert batch["code"] is None and batch["prompt_version"] == "dialogue-v3"
     assert [i["card_id"] for i in batch["items"]] == ids[:3]
     assert [i["source"] for i in batch["items"]] == ["generated", "cached", "generated"]
     assert batch["deferred_card_ids"] == ids[3:]
@@ -160,7 +160,7 @@ def test_gates_skip_cache(
     before = dialogue.cache_times(engine)
     provider.calls.clear()
     assert enriched(api_client, target_language="ja" if gate == "ja" else "en") == {
-        "prompt_version": "dialogue-v2",
+        "prompt_version": "dialogue-v3",
         "items": [],
         "deferred_card_ids": [],
         "code": code,
@@ -359,7 +359,7 @@ def test_dialogue_error_isolated(
     assert response.json() == {
         **plain,
         "dialogues": {
-            "prompt_version": "dialogue-v2",
+            "prompt_version": "dialogue-v3",
             "code": "dialogue_unavailable",
             "items": [],
             "deferred_card_ids": [],

@@ -4,6 +4,7 @@ import json
 import re
 import unicodedata
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Annotated, Literal, Self, TypedDict
 from uuid import UUID
 
@@ -89,9 +90,36 @@ class SentenceSpan(_Span):
     sentence_index: int
 
 
+class Credit(_Model):
+    work_title: Annotated[
+        str, Field(min_length=1, max_length=120), AfterValidator(_check_text)
+    ]
+    kind: Literal["film", "tv"]
+    year: int | None = Field(
+        default=None, ge=1888, exclude_if=lambda value: value is None
+    )
+    season: int | None = Field(
+        default=None, ge=1, exclude_if=lambda value: value is None
+    )
+    episode: int | None = Field(
+        default=None, ge=1, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def check_credit(self) -> Self:
+        if self.year is not None and self.year > datetime.now(UTC).year + 1:
+            raise ValueError("year exceeds next UTC year")
+        if (self.season is None) != (self.episode is None):
+            raise ValueError("season and episode must be supplied together")
+        if self.kind == "film" and self.season is not None:
+            raise ValueError("season and episode are only valid for TV")
+        return self
+
+
 class DialogueContent(_Model):
     turns: Annotated[list[Turn], Field(min_length=2, max_length=4)]
     target_spans: Annotated[list[TurnSpan], Field(min_length=1)]
+    credit: Credit | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def check_content(self) -> Self:
@@ -109,6 +137,7 @@ class SentencesContent(_Model):
         Field(min_length=1, max_length=4),
     ]
     target_spans: Annotated[list[SentenceSpan], Field(min_length=1)]
+    credit: Credit | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def check_content(self) -> Self:
@@ -227,13 +256,16 @@ def validate_batch(
             continue
         if results.get(card_id) != "missing_item":
             continue
+        item_data = {**entry, "card_id": card_id}
+        item_data.pop("translation", None)
+        raw_credit = item_data.pop("credit", None)
+        if isinstance(raw_credit, dict):
+            try:
+                item_data["credit"] = Credit.model_validate(raw_credit)
+            except ValidationError:
+                pass
         try:
-            item = _ITEM.validate_python(
-                {
-                    **{k: v for k, v in entry.items() if k != "translation"},
-                    "card_id": card_id,
-                }
-            )
+            item = _ITEM.validate_python(item_data)
         except ValidationError:
             results[card_id] = "invalid_item"
         else:

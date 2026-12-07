@@ -6,7 +6,7 @@ const second = {
   id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
   term: "second",
 };
-const batch = { prompt_version: "dialogue-v2", code: null };
+const batch = { prompt_version: "dialogue-v3", code: null };
 for (const revealEarly of [true, false]) {
   test(`owned review resolves deferred context with early reveal ${revealEarly}`, async ({
     page,

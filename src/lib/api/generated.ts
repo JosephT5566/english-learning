@@ -694,6 +694,22 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** Credit */
+        Credit: {
+            /** Episode */
+            episode?: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "film" | "tv";
+            /** Season */
+            season?: number | null;
+            /** Work Title */
+            work_title: string;
+            /** Year */
+            year?: number | null;
+        };
         /** Deck */
         Deck: {
             /** Archived At */
@@ -776,6 +792,7 @@ export interface components {
         };
         /** DialogueContent */
         DialogueContent: {
+            credit?: components["schemas"]["Credit"] | null;
             /** Target Spans */
             target_spans: components["schemas"]["TurnSpan"][];
             /** Turns */
@@ -1325,6 +1342,7 @@ export interface components {
         };
         /** SentencesContent */
         SentencesContent: {
+            credit?: components["schemas"]["Credit"] | null;
             /** Sentences */
             sentences: string[];
             /** Target Spans */
