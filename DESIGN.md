@@ -263,8 +263,11 @@ switches faces immediately in either mode. Owned review also switches immediatel
 when WebGL or the animation is unavailable.
 
 Owned contextual fronts use labelled A/B dialogue bubbles or left-aligned sentences,
-with bold targets and muted AI attribution. The back puts the English term above the
-Chinese meaning and groups the saved details there.
+with bold targets and muted AI attribution. When a generated or cached scene has
+credit, show it below the scene and on a separate line under the dated AI attribution
+in the front status row. The planned #143 warning uses that row on failed or
+quota-limited cards, where credit is absent. The back puts the English term above
+the Chinese meaning and groups the saved details there.
 
 ## Do's and Don'ts
 

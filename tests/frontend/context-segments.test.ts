@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { boldSegments, exampleSegments } from "$lib/review/presentation";
+import type { ReviewContext } from "$lib/api/contracts";
+import {
+  boldSegments,
+  contextFaces,
+  creditLabel,
+  exampleSegments,
+  toOwnedStudyCard,
+} from "$lib/review/presentation";
+import { card, dialogueFor } from "./review-fixture";
+
 describe("context emphasis", () => {
   it("slices sorted, half-open code point offsets", () => {
     expect(
@@ -49,5 +58,127 @@ describe("context emphasis", () => {
     expect(exampleSegments("cathedral", "cat")).toEqual([
       { text: "cathedral", bold: false },
     ]);
+  });
+});
+
+type Credit = NonNullable<ReviewContext["content"]>["credit"];
+
+describe("creditLabel", () => {
+  const tv = { work_title: "Friends", kind: "tv" } satisfies Credit;
+  const film = {
+    work_title: "The Devil Wears Prada",
+    kind: "film",
+  } satisfies Credit;
+
+  it.each<{ name: string; credit: Credit; expected: string | null }>([
+    {
+      name: "TV season and episode",
+      credit: { ...tv, season: 2, episode: 14 },
+      expected: "— Friends (S2E14)",
+    },
+    {
+      name: "film year",
+      credit: { ...film, year: 2006 },
+      expected: "— The Devil Wears Prada (2006)",
+    },
+    {
+      name: "film without a year",
+      credit: film,
+      expected: "— The Devil Wears Prada",
+    },
+    {
+      name: "TV season only",
+      credit: { ...tv, season: 2 },
+      expected: "— Friends (S2)",
+    },
+    {
+      name: "TV episode only",
+      credit: { ...tv, episode: 14 },
+      expected: "— Friends (E14)",
+    },
+    {
+      name: "TV year only",
+      credit: { ...tv, year: 1994 },
+      expected: "— Friends (1994)",
+    },
+    {
+      name: "surrounding title whitespace",
+      credit: { ...tv, work_title: "  Friends \t" },
+      expected: "— Friends",
+    },
+    {
+      name: "whitespace-only title",
+      credit: { ...tv, work_title: " \t " },
+      expected: null,
+    },
+    { name: "empty title", credit: { ...tv, work_title: "" }, expected: null },
+    { name: "undefined credit", credit: undefined, expected: null },
+    { name: "null credit", credit: null, expected: null },
+    {
+      name: "non-finite and non-positive numbers",
+      credit: { ...tv, season: Infinity, episode: 0, year: -1 },
+      expected: "— Friends",
+    },
+    {
+      name: "invalid episode alongside a valid season",
+      credit: { ...tv, season: 2, episode: NaN },
+      expected: "— Friends (S2)",
+    },
+  ])("formats $name", ({ credit, expected }) => {
+    expect(creditLabel(credit)).toBe(expected);
+  });
+});
+
+describe("contextFaces credit", () => {
+  const credit = {
+    work_title: "Friends",
+    kind: "tv",
+    season: 2,
+    episode: 14,
+  } satisfies Credit;
+  const studyCard = toOwnedStudyCard(card);
+  const sentences = dialogueFor(card.id, credit);
+  const dialogue: ReviewContext = {
+    ...sentences,
+    source: "generated",
+    kind: "dialogue",
+    content: {
+      turns: [
+        { speaker: "A", text: "Ready?" },
+        { speaker: "B", text: "Stay resilient." },
+      ],
+      target_spans: [],
+      credit,
+    },
+  };
+
+  it.each([
+    dialogue,
+    { ...sentences, source: "generated" as const },
+    sentences,
+  ])("includes the credit for $source $kind", (context) => {
+    expect(contextFaces(studyCard, context)).toMatchObject({
+      savedExample: false,
+      credit: "— Friends (S2E14)",
+    });
+  });
+
+  it("returns null credit for a scene without credit", () => {
+    expect(contextFaces(studyCard, dialogueFor(card.id))).toMatchObject({
+      savedExample: false,
+      credit: null,
+    });
+  });
+
+  it("returns null credit for a saved-example fallback even with incoming credit", () => {
+    expect(
+      contextFaces(studyCard, {
+        ...sentences,
+        content: { sentences: [" "], target_spans: [], credit },
+      }),
+    ).toMatchObject({
+      savedExample: true,
+      credit: null,
+    });
   });
 });

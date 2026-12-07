@@ -1336,3 +1336,15 @@ The API stores credit in the existing JSONB payload without a migration.
 use daily quota once when regenerated. Roll out the backend and API contract before
 PR 2 displays credit. Evaluating credit accuracy with a real model requires explicit
 maintainer approval in a follow-up.
+
+## 2026-12-07: Film and TV credit on review cards (#144 PR 2)
+
+UI option C puts the same credit below the scene and on a separate line in the
+front status row. The row keeps the existing AI-generated label and date. Credit
+appears only on ready generated or cached scenes with valid credit. Examples
+include `— Friends (S2E14)`, `— The Devil Wears Prada (2006)`, and `— Friends`
+when only the title is available. Model credit is unverified and may be wrong.
+
+#143 will use the same status row for its warning icon on failed or quota-limited
+cards. Those states are mutually exclusive with credit. #143 remains pending
+and may conflict with this change in the `SwipeCards.svelte` status block when merged.

@@ -125,9 +125,29 @@ function hasText(value: unknown): value is string {
   return typeof value === "string" && !!value.trim();
 }
 
+function isPositiveFinite(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+export function creditLabel(
+  credit?: components["schemas"]["Credit"] | null,
+): string | null {
+  if (!hasText(credit?.work_title)) return null;
+  const { work_title, kind, year, season, episode } = credit;
+  const title = `— ${work_title.trim()}`;
+  if (kind === "tv") {
+    const seasonLabel = isPositiveFinite(season) ? `S${season}` : "";
+    const episodeLabel = isPositiveFinite(episode) ? `E${episode}` : "";
+    if (seasonLabel || episodeLabel)
+      return `${title} (${seasonLabel}${episodeLabel})`;
+  }
+  return isPositiveFinite(year) ? `${title} (${year})` : title;
+}
+
 type ContextFaces = {
   front: ContextLine[];
   savedExample: boolean;
+  credit: string | null;
 };
 
 export function contextFaces(
@@ -185,11 +205,20 @@ export function contextFaces(
         }),
       );
     }
-    if (front.length) return { front, savedExample: false };
+    if (front.length)
+      return {
+        front,
+        savedExample: false,
+        credit:
+          context.source === "generated" || context.source === "cached"
+            ? creditLabel(content.credit)
+            : null,
+      };
   }
   if (!hasText(card.example_sentence)) return null;
   return {
     front: [{ segments: exampleSegments(card.example_sentence, card.term) }],
     savedExample: true,
+    credit: null,
   };
 }

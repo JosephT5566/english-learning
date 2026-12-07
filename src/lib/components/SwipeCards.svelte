@@ -819,6 +819,11 @@
 			{#each wordList as c, i (`${c.id ?? 'no-id'}-${i}`)}
 				{@const { context, state } = cardContext(c.id)}
 				{@const faces = contextual ? contextFaces(c, context) : null}
+				{@const readyScene = state === 'ready' && faces && !faces.savedExample &&
+					(context?.source === 'generated' || context?.source === 'cached')
+					? context
+					: null}
+				{@const credit = readyScene ? faces?.credit : null}
 				{@const direction = contextual ? 'EN_ZH' : studyDirection}
 				{@const f = faceFront(c, direction)}
 				{@const b = faceBack(c, direction)}
@@ -850,7 +855,7 @@
 						>
 							{#if !contextual}{@render labels(f)}{/if}
 							{#if faces}
-								<ContextFace lines={faces.front} />
+								<ContextFace lines={faces.front} {credit} />
 							{:else}
 								<h2 class="headline">{f.title}</h2>
 								{#if f.phonics}<div class="hint">{f.phonics}</div>{/if}
@@ -859,9 +864,10 @@
 								<div class="text-center text-xs text-slate-600" role="status">
 									<span aria-hidden="true" class="mr-1 inline-block size-3 rounded-full border-2 border-slate-300 border-t-slate-600 motion-safe:animate-spin"></span>Preparing a new scene…
 								</div>
-							{:else if state === 'ready' && faces && !faces.savedExample && (context?.source === 'generated' || context?.source === 'cached')}
-								<p class="text-center text-xs text-slate-600">
-									AI-generated{context.generated_on ? ' · ' + new Date(context.generated_on + 'T00:00:00').toLocaleDateString('zh-TW') : ''}
+							{:else if readyScene}
+								<p class="max-w-full text-center text-xs text-slate-600 [overflow-wrap:anywhere]">
+									AI-generated{readyScene.generated_on ? ' · ' + new Date(readyScene.generated_on + 'T00:00:00').toLocaleDateString('zh-TW') : ''}
+									{#if credit}<span class="block">{credit}</span>{/if}
 								</p>
 							{/if}
 							{#if !contextual && f.lessonDate}

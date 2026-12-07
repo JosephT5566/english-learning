@@ -20,7 +20,14 @@ for (const revealEarly of [true, false]) {
           next_cursor: null,
           dialogues: {
             ...batch,
-            items: [dialogueFor(second.id)],
+            items: [
+              dialogueFor(second.id, {
+                work_title: "Friends",
+                kind: "tv",
+                season: 2,
+                episode: 14,
+              }),
+            ],
             deferred_card_ids: [card.id],
           },
         },
@@ -41,7 +48,11 @@ for (const revealEarly of [true, false]) {
     await page.goto("/__test__/auth/success");
     const active = page.locator('.swipe--card[aria-hidden="false"]');
     await expect(active).toHaveAccessibleName("Question card for second");
-    await expect(active.locator(".card-front")).toContainText("AI-generated");
+    const front = active.locator(".card-front");
+    await expect(front).toContainText("AI-generated");
+    await expect(
+      front.getByText("— Friends (S2E14)", { exact: true }),
+    ).toHaveCount(2);
     const answer = page.getByRole("button", { name: "Knew it" });
     await expect(answer).toHaveCount(0);
     await page.locator("#reveal-meaning").click();

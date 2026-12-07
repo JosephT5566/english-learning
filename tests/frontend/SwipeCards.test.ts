@@ -603,6 +603,15 @@ const dialogue = {
     target_spans: [{ turn_index: 1, start: 5, end: 14 }],
   },
 } satisfies ReviewContext;
+const creditedDialogue = {
+  ...dialogue,
+  generated_on: "2026-12-03",
+  content: {
+    ...dialogue.content,
+    credit: { work_title: "Friends", kind: "tv", season: 2, episode: 14 },
+  },
+} satisfies ReviewContext;
+
 function scene(
   context?: ReviewContext,
   overrides: Partial<StudyCard> = {},
@@ -638,9 +647,11 @@ describe("contextual faces", () => {
     ).toHaveTextContent(card.example_sentence!);
     await view.rerender({
       contextual: false,
-      contexts: { [card.id]: dialogue },
+      contextState: "ready",
+      contexts: { [card.id]: creditedDialogue },
     });
     expect(view.container.innerHTML).toBe(before);
+    expect(view.container).not.toHaveTextContent("— Friends");
   });
   it.each([
     { label: "without translation", content: dialogue.content },
@@ -709,6 +720,41 @@ describe("contextual faces", () => {
       }
     },
   );
+  it("shows credit below the scene and again in the dated attribution", () => {
+    const { front, back } = scene(creditedDialogue, {}, "ready");
+    const label = "— Friends (S2E14)";
+    expect(front.textContent?.split(label)).toHaveLength(3);
+    expect(front).toHaveTextContent(
+      /Stay resilient\.\s*— Friends \(S2E14\)\s*AI-generated · 2026\/12\/3/,
+    );
+    const status = Array.from(front.children).find((element) =>
+      element.textContent?.includes("AI-generated"),
+    );
+    expect(status).toHaveTextContent("AI-generated · 2026/12/3");
+    expect(status).toHaveTextContent(label);
+    expect(back).not.toHaveTextContent(label);
+  });
+  it("omits credit when the scene has no source credit", () => {
+    const { front } = scene(
+      { ...dialogue, generated_on: "2026-12-03" },
+      {},
+      "ready",
+    );
+    expect(front).toHaveTextContent("AI-generated · 2026/12/3");
+    expect(front).not.toHaveTextContent("—");
+  });
+  it("omits credit when an invalid scene falls back to the saved example", () => {
+    const { front } = scene(
+      {
+        ...creditedDialogue,
+        content: { ...creditedDialogue.content, turns: [] },
+      },
+      {},
+      "ready",
+    );
+    expect(front).toHaveTextContent(card.example_sentence!);
+    expect(front).not.toHaveTextContent(/—|AI-generated/);
+  });
   it("labels cached content with no generation date", () => {
     const { front } = scene({ ...dialogue, source: "cached" }, {}, "ready");
     expect(front).toHaveTextContent(/AI-generated$/);
@@ -716,12 +762,8 @@ describe("contextual faces", () => {
   it.each(["loading", "fallback"] as const)(
     "omits stale attribution while %s",
     (state) => {
-      const { front } = scene(
-        { ...dialogue, generated_on: "2026-12-03" },
-        {},
-        state,
-      );
-      expect(front).not.toHaveTextContent(/AI-generated|2026\/12\/3/);
+      const { front } = scene(creditedDialogue, {}, state);
+      expect(front).not.toHaveTextContent(/AI-generated|2026\/12\/3|—/);
     },
   );
   it("keeps each speaker's first label throughout the dialogue", () => {
