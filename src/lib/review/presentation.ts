@@ -125,8 +125,8 @@ function hasText(value: unknown): value is string {
   return typeof value === "string" && !!value.trim();
 }
 
-function isPositiveFinite(value: number | null | undefined): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
+function isPositiveInteger(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
 export function creditLabel(
@@ -136,12 +136,12 @@ export function creditLabel(
   const { work_title, kind, year, season, episode } = credit;
   const title = `— ${work_title.trim()}`;
   if (kind === "tv") {
-    const seasonLabel = isPositiveFinite(season) ? `S${season}` : "";
-    const episodeLabel = isPositiveFinite(episode) ? `E${episode}` : "";
+    const seasonLabel = isPositiveInteger(season) ? `S${season}` : "";
+    const episodeLabel = isPositiveInteger(episode) ? `E${episode}` : "";
     if (seasonLabel || episodeLabel)
       return `${title} (${seasonLabel}${episodeLabel})`;
   }
-  return isPositiveFinite(year) ? `${title} (${year})` : title;
+  return isPositiveInteger(year) ? `${title} (${year})` : title;
 }
 
 type ContextFaces = {

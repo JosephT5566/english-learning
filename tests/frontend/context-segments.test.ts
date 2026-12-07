@@ -120,6 +120,11 @@ describe("creditLabel", () => {
       expected: "— Friends",
     },
     {
+      name: "fractional numbers",
+      credit: { ...tv, season: 2.5, episode: 14.2, year: 2005.5 },
+      expected: "— Friends",
+    },
+    {
       name: "invalid episode alongside a valid season",
       credit: { ...tv, season: 2, episode: NaN },
       expected: "— Friends (S2)",
