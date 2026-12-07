@@ -95,9 +95,15 @@ class Credit(_Model):
         str, Field(min_length=1, max_length=120), AfterValidator(_check_text)
     ]
     kind: Literal["film", "tv"]
-    year: int | None = Field(default=None, ge=1888)
-    season: int | None = Field(default=None, ge=1)
-    episode: int | None = Field(default=None, ge=1)
+    year: int | None = Field(
+        default=None, ge=1888, exclude_if=lambda value: value is None
+    )
+    season: int | None = Field(
+        default=None, ge=1, exclude_if=lambda value: value is None
+    )
+    episode: int | None = Field(
+        default=None, ge=1, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def check_credit(self) -> Self:

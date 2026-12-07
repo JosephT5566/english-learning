@@ -40,6 +40,14 @@ it.each([envelope, undefined, null])(
 it.each([
   { work_title: "Paper Sky", kind: "tv", season: 2, episode: 14 },
   { work_title: "Paper Sky", kind: "film", year: 2006 },
+  {
+    work_title: "Paper Sky",
+    kind: "tv",
+    year: null,
+    season: null,
+    episode: null,
+  },
+  { work_title: "Paper Sky", kind: "film", season: null, episode: null },
   null,
 ])("accepts dialogue credit %j in POST and due responses", async (credit) => {
   const items = [{ ...scene, content: { ...scene.content, credit } }];

@@ -98,19 +98,31 @@ def test_response_uses_requested_order():
 
 def test_prompt_allows_film_and_tv_lines_with_credit_and_retains_lyrics_rule():
     prompt = SYSTEM_PROMPT.lower()
-    assert "credit" in prompt
+    assert "at most two short lines" in prompt
+    assert "one film or tv show" in prompt
+    assert "for a quote, include item credit" in prompt
     assert "never quote or paraphrase actual film or tv lines" not in prompt
-    assert "lyrics" in prompt
+    assert "no song lyrics" in prompt
+    assert "or long passages." in prompt
+    assert "never put attribution in turns or sentences." in prompt
+    assert "never include both turns and sentences." in prompt
 
 
-@pytest.mark.parametrize("with_credit", [True, False])
-def test_review_context_serializes_optional_credit(with_credit):
-    credit = {"work_title": "Paper Sky", "kind": "film", "year": 2006}
+@pytest.mark.parametrize(
+    "credit",
+    [
+        {"work_title": "Paper Sky", "kind": "film", "year": 2006},
+        {"work_title": "Paper Sky", "kind": "tv", "season": 2, "episode": 14},
+        {"work_title": "Paper Sky", "kind": "tv"},
+        None,
+    ],
+)
+def test_review_context_serializes_optional_credit(credit):
     content = {
         "sentences": ["Lamp light filled the room."],
         "target_spans": [{"sentence_index": 0, "start": 0, "end": 4}],
     }
-    if with_credit:
+    if credit is not None:
         content["credit"] = credit
     context = ReviewContext.model_validate(
         {
@@ -123,7 +135,7 @@ def test_review_context_serializes_optional_credit(with_credit):
         }
     )
     serialized = context.model_dump(mode="json")["content"]
-    if with_credit:
-        assert {key: serialized["credit"][key] for key in credit} == credit
+    if credit is not None:
+        assert serialized["credit"] == credit
     else:
         assert "credit" not in serialized

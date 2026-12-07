@@ -144,7 +144,7 @@ Otherwise write original lines and omit credit. Never put attribution in turns o
 No song lyrics, famous quotations or speeches outside film or TV dialogue, or long passages.
 Use at most 20 characters per speaker, 240 per line, 1000 total English characters per card.
 Aim for 2-3 short lines of English per card.
-For dialogue include only turns and turn_index; for sentences include only sentences and sentence_index.
+For dialogue use turns and turn_index. For sentences use sentences and sentence_index. Never include both turns and sentences.
 Include target_spans with zero-based line indices and half-open Unicode code point offsets start and end for the term."""
 
 
