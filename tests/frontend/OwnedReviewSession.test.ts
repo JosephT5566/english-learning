@@ -128,6 +128,35 @@ function due(
     },
   });
 }
+it.each([
+  {
+    name: "with credit",
+    credit: { work_title: "Friends", kind: "tv", season: 2, episode: 14 },
+    expected: "— Friends (S2E14)",
+  },
+  { name: "without credit", credit: undefined, expected: null },
+] satisfies {
+  name: string;
+  credit: Parameters<typeof dialogueFor>[1];
+  expected: string | null;
+}[])(
+  "renders the signed-in active scene $name",
+  async ({ credit, expected }) => {
+    due(null, [], [dialogueFor(card.id, credit)], [card]);
+    render(OwnedReview, { ownerId: 1 });
+    const active = await screen.findByRole("group", {
+      name: "Question card for resilient",
+    });
+    const front = active.querySelector(".card-front");
+    expect(front).toHaveTextContent("A new scene.");
+    expect(front).toHaveTextContent("AI-generated · 2026/12/3");
+    if (expected === null) {
+      expect(front).not.toHaveTextContent("—");
+    } else {
+      expect(front).toHaveTextContent(expected);
+    }
+  },
+);
 function pendingPost() {
   let resolve!: (result: unknown) => void;
   let reject!: (reason: unknown) => void;

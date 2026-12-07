@@ -42,7 +42,10 @@ export const card: DueCard = {
   },
 };
 
-export function dialogueFor(card_id: string): ReviewContext {
+export function dialogueFor(
+  card_id: string,
+  credit?: NonNullable<ReviewContext["content"]>["credit"],
+): ReviewContext {
   return {
     card_id,
     source: "cached",
@@ -52,6 +55,7 @@ export function dialogueFor(card_id: string): ReviewContext {
     content: {
       sentences: ["A new scene."],
       target_spans: [],
+      ...(credit === undefined ? {} : { credit }),
     },
   };
 }

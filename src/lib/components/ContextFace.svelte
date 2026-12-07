@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { ContextLine } from "$lib/review/presentation";
 
-  let { lines }: { lines: ContextLine[] } = $props();
+  let { lines, credit }: { lines: ContextLine[]; credit?: string | null } =
+    $props();
 </script>
 
 {#if lines.length}
@@ -24,6 +25,9 @@
             >{:else}{segment.text}{/if}{/each}
       </p>
     {/each}
+    {#if credit}
+      <p class="text-right text-xs text-slate-600">{credit}</p>
+    {/if}
   </div>
 {/if}
 
