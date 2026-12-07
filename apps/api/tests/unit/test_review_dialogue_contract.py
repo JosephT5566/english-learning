@@ -1,7 +1,12 @@
+from datetime import date
 from uuid import uuid4
+
+import pytest
 
 from app.review_dialogue_routes import (
     RESPONSE_SCHEMA,
+    SYSTEM_PROMPT,
+    ReviewContext,
     assemble_response,
     generation_request,
 )
@@ -33,6 +38,7 @@ def test_projected_vertex_schema():
     assert fields["kind"]["enum"] == ["dialogue", "sentences"]
     assert set(fields["turns"]["items"]["required"]) == {"speaker", "text"}
     assert fields["sentences"]["items"]["type"] == "string"
+    assert set(fields["credit"]["required"]) == {"work_title", "kind"}
     span = fields["target_spans"]["items"]
     assert set(span["required"]) == {"start", "end"}
     assert set(span["properties"]) == {"start", "end", "turn_index", "sentence_index"}
@@ -82,9 +88,42 @@ def test_response_uses_requested_order():
         b: {"example_sentence": "Example.", "example_translation": None},
     }
     response = assemble_response([b, a], cards, {}, None)
-    assert response.prompt_version == "dialogue-v2"
+    assert response.prompt_version == "dialogue-v3"
     assert [item.card_id for item in response.items] == [b, a]
     assert [item.source for item in response.items] == [
         "fallback_example",
         "fallback_term",
     ]
+
+
+def test_prompt_allows_film_and_tv_lines_with_credit_and_retains_lyrics_rule():
+    prompt = SYSTEM_PROMPT.lower()
+    assert "credit" in prompt
+    assert "never quote or paraphrase actual film or tv lines" not in prompt
+    assert "lyrics" in prompt
+
+
+@pytest.mark.parametrize("with_credit", [True, False])
+def test_review_context_serializes_optional_credit(with_credit):
+    credit = {"work_title": "Paper Sky", "kind": "film", "year": 2006}
+    content = {
+        "sentences": ["Lamp light filled the room."],
+        "target_spans": [{"sentence_index": 0, "start": 0, "end": 4}],
+    }
+    if with_credit:
+        content["credit"] = credit
+    context = ReviewContext.model_validate(
+        {
+            "card_id": uuid4(),
+            "source": "generated",
+            "kind": "sentences",
+            "content": content,
+            "generated_on": date(2026, 12, 7),
+            "fallback": None,
+        }
+    )
+    serialized = context.model_dump(mode="json")["content"]
+    if with_credit:
+        assert {key: serialized["credit"][key] for key in credit} == credit
+    else:
+        assert "credit" not in serialized

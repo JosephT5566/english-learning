@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { getDueReviews, generateReviewDialogues } from "$lib/api/client";
+import { isDialogueResponse } from "$lib/api/contracts";
 
 vi.mock("$env/dynamic/public", () => ({
   env: { PUBLIC_API_BASE_URL: "https://api.example.test" },
@@ -17,7 +18,7 @@ import { card, dialogueFor } from "./review-fixture";
 
 afterEach(() => vi.unstubAllGlobals());
 const scene = dialogueFor(card.id);
-const batch = { prompt_version: "dialogue-v2", code: null, items: [scene] };
+const batch = { prompt_version: "dialogue-v3", code: null, items: [scene] };
 const envelope = { ...batch, deferred_card_ids: [] };
 const page = { items: [card], next_cursor: null };
 function respond(data: unknown) {
@@ -36,6 +37,43 @@ it.each([envelope, undefined, null])(
     expect(fetch.mock.calls[0][0]).toContain("include_dialogues=true");
   },
 );
+it.each([
+  { work_title: "Paper Sky", kind: "tv", season: 2, episode: 14 },
+  { work_title: "Paper Sky", kind: "film", year: 2006 },
+  null,
+])("accepts dialogue credit %j in POST and due responses", async (credit) => {
+  const items = [{ ...scene, content: { ...scene.content, credit } }];
+  expect(isDialogueResponse({ ...batch, items }, [card.id])).toBe(true);
+  const dialogues = { ...envelope, items };
+  respond({ ...page, dialogues });
+  expect(await getDueReviews("en", 10, { includeDialogues: true })).toEqual({
+    ...page,
+    dialogues,
+  });
+});
+
+const malformedCredits = [
+  { work_title: 123, kind: "film" },
+  { work_title: "Paper Sky", kind: "book" },
+  { work_title: "Paper Sky", kind: "tv", season: 1.5, episode: 14 },
+];
+
+it.each(malformedCredits)("rejects malformed POST credit %j", (credit) => {
+  const items = [{ ...scene, content: { ...scene.content, credit } }];
+  expect(isDialogueResponse({ ...batch, items }, [card.id])).toBe(false);
+});
+
+it.each(malformedCredits)(
+  "discards due dialogues with malformed credit %j",
+  async (credit) => {
+    const items = [{ ...scene, content: { ...scene.content, credit } }];
+    respond({ ...page, dialogues: { ...envelope, items } });
+    expect(await getDueReviews("en", 10, { includeDialogues: true })).toEqual(
+      page,
+    );
+  },
+);
+
 it.each(["LEGACY-TRANSLATION-CANARY", null])(
   "accepts a dialogue-v1 response with an extra translation key %j",
   async (translation) => {

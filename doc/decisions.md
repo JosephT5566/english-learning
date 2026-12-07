@@ -1322,3 +1322,17 @@ The 2026-12-05 follow-up starts the peel at the top-right corner and spreads it
 diagonally toward the bottom-left. The delay weights distance from the right edge
 by 0.60 and distance from the top by 0.40. The mesh uses 32 vertical segments
 instead of 8 to smooth the diagonal bend. In reverse, the top-right corner lands last.
+
+## 2026-12-07: Film and TV dialogue credit (#144 PR 1)
+
+The `dialogue-v3` prompt allows up to two short lines from one film or TV show when the
+model is confident of the source. Each card can carry optional `content.credit` with
+`work_title`, `kind`, and optional `year`, `season`, and `episode`. The API drops
+invalid or incomplete credit and still returns the example if the content passes
+validation. The model's credit can be inaccurate because the API does not verify it.
+
+The API stores credit in the existing JSONB payload without a migration.
+`dialogue-v2` rows are ignored, so a card with a v2 entry becomes a cache miss and may
+use daily quota once when regenerated. Roll out the backend and API contract before
+PR 2 displays credit. Evaluating credit accuracy with a real model requires explicit
+maintainer approval in a follow-up.

@@ -11,7 +11,8 @@ a fresh inspection of the live services.
 ## Review dialogue content (#130, 2026-12-04)
 
 Owned English review uses AI-generated turns or sentences with target spans on the front
-when they are available. The `dialogue-v2` API omits generated translations. The review
+when they are available. The `dialogue-v3` API omits generated translations and accepts
+optional film or TV credit on each generated scene or example. The review
 client accepts older payloads that carry a stray `translation` key and ignores that key
 on both faces. See [Review dialogues](architecture.md#review-dialogues).
 

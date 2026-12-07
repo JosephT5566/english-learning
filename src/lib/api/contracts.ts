@@ -235,6 +235,20 @@ function isReviewContext(value: unknown, cardIds: readonly string[]): boolean {
     !Array.isArray(content.target_spans)
   )
     return false;
+  const { credit } = content;
+  if (
+    credit !== undefined &&
+    credit !== null &&
+    !(
+      isRecord(credit) &&
+      typeof credit.work_title === "string" &&
+      (credit.kind === "film" || credit.kind === "tv") &&
+      [credit.year, credit.season, credit.episode].every(
+        (part) => part === undefined || part === null || Number.isInteger(part),
+      )
+    )
+  )
+    return false;
   if (kind === "dialogue") {
     if (
       !Array.isArray(content.turns) ||

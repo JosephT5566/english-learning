@@ -44,6 +44,111 @@ def validate(*items, cards=None):
     )
 
 
+@pytest.mark.parametrize("make_item", [dialogue, sentences])
+@pytest.mark.parametrize(
+    "credit",
+    [
+        {"work_title": "Paper Sky", "kind": "tv", "season": 2, "episode": 14},
+        {"work_title": "Paper Sky", "kind": "tv"},
+        {"work_title": "Paper Sky", "kind": "film", "year": 2006},
+        {"work_title": "Paper Sky", "kind": "film"},
+        {"work_title": "窓辺の灯 Café", "kind": "film"},
+    ],
+    ids=["tv-episode", "tv-title-only", "film-year", "film-title-only", "unicode"],
+)
+def test_provider_accepts_valid_credit(make_item, credit):
+    original = make_item()
+    result = validate({**original, "credit": credit})[A]
+    assert isinstance(result, (DialogueItem, SentencesItem))
+    assert result.credit is not None
+    assert result.credit.model_dump(mode="json", exclude_none=True) == credit
+    assert result.model_dump(mode="json", exclude={"credit"}) == original
+
+
+@pytest.mark.parametrize("make_item", [dialogue, sentences])
+def test_original_provider_item_omits_credit(make_item):
+    original = make_item()
+    result = validate(original)[A]
+    assert isinstance(result, (DialogueItem, SentencesItem))
+    assert result.credit is None
+    assert result.model_dump(mode="json") == original
+
+
+@pytest.mark.parametrize("make_item", [dialogue, sentences])
+@pytest.mark.parametrize(
+    "credit",
+    [
+        pytest.param({"kind": "film"}, id="missing-title"),
+        pytest.param({"work_title": "   ", "kind": "film"}, id="blank-title"),
+        pytest.param({"work_title": "x" * 121, "kind": "film"}, id="long-title"),
+        pytest.param(
+            {"work_title": "https://example.invalid", "kind": "film"}, id="url"
+        ),
+        pytest.param({"work_title": "<b>Paper Sky</b>", "kind": "film"}, id="html"),
+        pytest.param({"work_title": "Paper Sky"}, id="missing-kind"),
+        pytest.param({"work_title": "Paper Sky", "kind": "book"}, id="bad-kind"),
+        pytest.param(
+            {"work_title": "Paper Sky", "kind": "film", "season": 2, "episode": 14},
+            id="film-with-season-and-episode",
+        ),
+        pytest.param(
+            {"work_title": "Paper Sky", "kind": "tv", "season": 2}, id="season-only"
+        ),
+        pytest.param(
+            {"work_title": "Paper Sky", "kind": "tv", "episode": 14}, id="episode-only"
+        ),
+        pytest.param(
+            {"work_title": "Paper Sky", "kind": "tv", "season": 0, "episode": 14},
+            id="zero-season",
+        ),
+        pytest.param(
+            {"work_title": "Paper Sky", "kind": "film", "year": 1700}, id="early-year"
+        ),
+        pytest.param(
+            {"work_title": "Paper Sky", "kind": "film", "year": 3000}, id="future-year"
+        ),
+        pytest.param({"work_title": 123, "kind": "film"}, id="numeric-title"),
+        pytest.param(
+            {"work_title": "Paper Sky", "kind": "film", "year": "2006"},
+            id="string-year",
+        ),
+        pytest.param(
+            {"work_title": "Paper Sky", "kind": "tv", "season": True, "episode": 14},
+            id="boolean-season",
+        ),
+        pytest.param(
+            {"work_title": "Paper Sky", "kind": "tv", "season": 2, "episode": 1.5},
+            id="fractional-episode",
+        ),
+        pytest.param("Paper Sky", id="string-credit"),
+        pytest.param(["Paper Sky"], id="list-credit"),
+    ],
+)
+def test_provider_drops_invalid_credit_but_keeps_item(make_item, credit):
+    original = make_item()
+    result = validate({**original, "credit": credit})[A]
+    assert isinstance(result, (DialogueItem, SentencesItem))
+    assert result.credit is None
+    assert result.model_dump(mode="json") == original
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        pytest.param({**dialogue(), "turns": []}, id="invalid-turns"),
+        pytest.param({**sentences(), "sentences": []}, id="invalid-sentences"),
+        pytest.param({**sentences(), "target_spans": []}, id="invalid-spans"),
+        pytest.param(
+            {**sentences(), "sentences": ["Lamp. (From the film Paper Sky.)"]},
+            id="inline-attribution",
+        ),
+    ],
+)
+def test_valid_credit_does_not_make_invalid_content_valid(item):
+    credit = {"work_title": "Paper Sky", "kind": "film"}
+    assert validate({**item, "credit": credit})[A] == "invalid_item"
+
+
 @pytest.mark.parametrize(
     "translation",
     [
