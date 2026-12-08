@@ -313,10 +313,38 @@ def test_sse_tool_rounds_use_rls_release_connections_and_cap_calls(
     assert checked_out() == 0
     assert "PRIVATE_PLANNING" not in response.text
     assert "opaque" not in response.text
-    assert "total_count" not in response.text
     assert "event: delta" in response.text
     assert response.text.count("event: done") == 1
     assert response.text.count('"status":"ok"') == 2
+    allowed_counts = {
+        "card_count",
+        "warning_count",
+        "deck_option_count",
+        "item_count",
+        "eligible_count",
+        "indexed_count",
+        "total_count",
+        "due_count",
+    }
+    stats_summaries = 0
+    for frame in response.text.strip().split("\n\n"):
+        if frame.startswith("event: done\n"):
+            _, data = frame.splitlines()
+            done = json.loads(data.removeprefix("data: "))
+            for summary in done["tool_calls"]:
+                counts = summary.pop("counts")
+                if counts is not None:
+                    assert isinstance(counts, dict)
+                    assert counts.keys() <= allowed_counts
+                    assert all(type(value) is int for value in counts.values())
+                if summary["name"] == "get_review_stats":
+                    assert summary["result_code"] == "ok"
+                    assert counts == {"total_count": 0, "due_count": 0}
+                    stats_summaries += 1
+            frame = json.dumps(done)
+        assert "total_count" not in frame
+        assert "due_count" not in frame
+    assert stats_summaries == 2
     api_client.app.state.embedding_provider.query_embedding.assert_not_called()
     with api_client.app.state.database_session_factory() as session:
         from sqlalchemy import text
