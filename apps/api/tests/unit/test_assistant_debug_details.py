@@ -10,7 +10,13 @@ from uuid import uuid4
 
 import pytest
 
-from app.assistant.loop import PendingAnswer, emit_run_completed, run_assistant
+from app.assistant.clarification import ask_clarification
+from app.assistant.loop import (
+    PendingAnswer,
+    emit_run_completed,
+    run_assistant,
+    summarize_result,
+)
 from app.assistant.propose import ProposalResult
 from app.assistant.sse import AssistantSSE, stream_events
 from app.assistant.tools import AssistantDeadlineExceeded
@@ -126,13 +132,27 @@ def test_successful_proposal_summarizes_warning_without_private_text(capsys):
         ("deck_not_found", "deck_not_found"),
         ("deck_archived", "deck_archived"),
         ("PRIVATE_UNKNOWN_ERROR", None),
+        ("ok", None),
+        ("needs_deck", None),
+        (5, None),
+        (None, None),
+        (["x"], None),
     ],
 )
 def test_executor_error_result_code(output_error, code):
     execute = Mock(return_value={"error": output_error})
-    response, _ = run([result([PROPOSE]), FINAL_TEXT], execute)
+    response, provider = run([result([PROPOSE]), FINAL_TEXT], execute)
     execute.assert_called_once()
     assert "PRIVATE" not in response.model_dump_json()
+    request = provider.generate.call_args_list[1].args[0]
+    assert request.contents[-1]["parts"] == [
+        {
+            "functionResponse": {
+                "name": "propose_cards",
+                "response": {"error": output_error},
+            }
+        }
+    ]
     (summary,) = response.tool_calls
     assert_summary(summary, status="invalid_call", code=code)
 
@@ -173,6 +193,32 @@ def test_rejected_calls_have_result_codes(calls, status, code):
     )
 
 
+def test_repeat_proposal_on_final_step_logs_rejection_code(capsys):
+    response, _ = run(
+        [result([PROPOSE]), result([PROPOSE, call()])], Mock(return_value=needs_deck())
+    )
+    _, repeated, disabled = response.tool_calls
+    assert_summary(repeated, status="too_many_calls", code="too_many_tool_calls")
+    assert_summary(disabled, status="tools_disabled", code=None)
+    _, final = operational_events(capsys, "assistant_step")
+    assert final["tool_results"] == [
+        {
+            "name": "propose_cards",
+            "status": "too_many_calls",
+            "result_code": "too_many_tool_calls",
+            "counts": None,
+            "warning_codes": None,
+        },
+        {
+            "name": "get_review_stats",
+            "status": "tools_disabled",
+            "result_code": None,
+            "counts": None,
+            "warning_codes": None,
+        },
+    ]
+
+
 def test_clarification_limit_has_result_code():
     execute = Mock()
     response, _ = run(
@@ -201,6 +247,13 @@ def test_api_error_has_tool_unavailable_result_code():
 @pytest.mark.parametrize(
     ("tool_call", "output", "code", "counts"),
     [
+        pytest.param(
+            call("ask_clarification", **ARGS),
+            ask_clarification(ARGS),
+            "ok",
+            None,
+            id="clarification",
+        ),
         pytest.param(
             call("get_due_cards", target_language="en"),
             {"items": [{"term": "PRIVATE_TERM"}, {"term": "PRIVATE_OTHER_TERM"}]},
@@ -234,6 +287,55 @@ def test_read_tool_result_counts(tool_call, output, code, counts):
     assert "PRIVATE" not in response.model_dump_json()
     (summary,) = response.tool_calls
     assert_summary(summary, status="ok", code=code, counts=counts)
+
+
+@pytest.mark.parametrize(
+    ("output", "code", "counts"),
+    [
+        (
+            {
+                "index_status": "complete",
+                "items": [],
+                "eligible_count": 2,
+                "indexed_count": 2,
+            },
+            "complete",
+            {"item_count": 0, "eligible_count": 2, "indexed_count": 2},
+        ),
+        (
+            {
+                "index_status": "empty",
+                "items": [],
+                "eligible_count": 0,
+                "indexed_count": 0,
+            },
+            "empty",
+            {"item_count": 0, "eligible_count": 0, "indexed_count": 0},
+        ),
+        (
+            {
+                "index_status": "PRIVATE_STATUS",
+                "items": [{}],
+                "eligible_count": True,
+                "indexed_count": 1,
+            },
+            None,
+            {"item_count": 1, "indexed_count": 1},
+        ),
+        (
+            {"items": 4, "eligible_count": 3, "indexed_count": "2"},
+            None,
+            {"eligible_count": 3},
+        ),
+    ],
+    ids=["complete", "empty", "unknown", "missing"],
+)
+def test_search_index_status_and_valid_counts(output, code, counts):
+    assert summarize_result("search_cards", output, "ok") == {
+        "result_code": code,
+        "counts": counts,
+        "warning_codes": None,
+    }
 
 
 def test_terminal_tool_steps_serialize_with_per_step_usage():
@@ -419,16 +521,20 @@ def inline_stream_preparation(monkeypatch):
 
 
 @pytest.mark.usefixtures("inline_stream_preparation")
-def test_sse_done_includes_final_streaming_step(capsys):
+@pytest.mark.parametrize("stop_reason", ["completed", "timeout"])
+def test_sse_done_includes_final_streaming_step(capsys, stop_reason):
+    planning_usage = GenerationUsage(input_tokens=10, output_tokens=4, total_tokens=14)
     pending, provider = run(
-        [result([PROPOSE])],
+        [replace(result([PROPOSE]), usage=planning_usage)],
         Mock(return_value=successful_proposal()),
         prepare_final=True,
     )
-    usage = GenerationUsage(output_tokens=5)
+    usage = GenerationUsage(input_tokens=20, output_tokens=5, total_tokens=25)
 
     async def stream():
         yield GenerationStreamChunk(text="Final reply", usage=usage)
+        if stop_reason == "timeout":
+            raise GenerationFailure("provider_timeout")
 
     provider.stream.return_value = stream()
 
@@ -447,21 +553,29 @@ def test_sse_done_includes_final_streaming_step(capsys):
     delta, done = asyncio.run(asyncio.wait_for(collect(), timeout=6))
     assert delta.name == "delta"
     assert done.name == "done"
-    assert done.data["stop_reason"] == "completed"
+    assert done.data["stop_reason"] == stop_reason
+    assert done.data["usage"] == {
+        "input_tokens": 30,
+        "output_tokens": 9,
+        "total_tokens": 39,
+    }
     first_log, final_log = operational_events(capsys, "assistant_step")
     assert first_log["step"] == 1
     assert final_log["step"] == 2
     previous, final = done.data["steps"]
     assert previous == pending.steps[0].model_dump(mode="json")
+    assert previous["usage"] == planning_usage.model_dump(mode="json")
     assert final == {
         "step": 2,
         "tools_disabled": True,
-        "status": "completed",
+        "status": stop_reason,
         "tool_names": [],
-        "final_reason": pending.final_reason,
+        "final_reason": "timeout" if stop_reason == "timeout" else pending.final_reason,
         "usage": usage.model_dump(mode="json"),
     }
-    assert final["final_reason"] == "terminal_tool"
+    assert final["final_reason"] == (
+        "timeout" if stop_reason == "timeout" else "terminal_tool"
+    )
     assert final_log["tools_disabled"] is True
     assert final_log["final_reason"] == final["final_reason"]
     assert final_log["tool_results"] == []
@@ -535,3 +649,5 @@ def test_openapi_exposes_optional_debug_fields(schema_name, fields):
     schema = create_app().openapi()["components"]["schemas"][schema_name]
     assert fields <= schema["properties"].keys()
     assert fields.isdisjoint(schema.get("required", []))
+    if schema_name == "AssistantResponse":
+        assert "default" not in schema["properties"]["steps"]

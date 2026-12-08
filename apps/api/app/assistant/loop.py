@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Literal, get_args
 from uuid import UUID
 
-from pydantic import BaseModel, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr
 
 from app.assistant.clarification import clarification_count, question_text
 from app.assistant.parts import AssistantPart, build_part
@@ -47,9 +47,7 @@ FINAL_ANSWER_SYSTEM = SYSTEM + (
 FALLBACK = "I could not complete this request within the assistant limits. Please try a narrower question."
 
 
-ResultCode = Literal[
-    "ok",
-    "needs_deck",
+ErrorResultCode = Literal[
     "deck_not_found",
     "deck_archived",
     "too_many_cards",
@@ -57,9 +55,9 @@ ResultCode = Literal[
     "invalid_tool_call",
     "too_many_tool_calls",
     "tool_unavailable",
-    "complete",
-    "partial",
-    "empty",
+]
+ResultCode = Literal[
+    ErrorResultCode, "ok", "needs_deck", "complete", "partial", "empty"
 ]
 StepStatus = Literal[
     "tools_processed",
@@ -105,7 +103,7 @@ class AssistantResponse(BaseModel):
     tool_calls: list[ToolCallSummary]
     stop_reason: Literal["completed", "max_steps", "timeout"]
     usage: GenerationUsage | None = None
-    steps: list[AssistantStepSummary] = []
+    steps: list[AssistantStepSummary] = Field(default_factory=list)
     _terminal_error_code: str | None = PrivateAttr(default=None)
     _parts: list[AssistantPart] = PrivateAttr(default_factory=list)
 
@@ -126,7 +124,7 @@ def summarize_result(name, output, tool_status):
     """Extract only public result codes and counts from tool output."""
     if "error" in output:
         error = output["error"]
-        if isinstance(error, str) and error in get_args(ResultCode):
+        if isinstance(error, str) and error in get_args(ErrorResultCode):
             return {"result_code": error}
         return {}
     if tool_status != "ok":
@@ -462,14 +460,18 @@ def run_assistant(
             }
             if final:
                 for c in calls[: settings.assistant_max_tool_calls]:
+                    exceeds_limit = c["name"] in over_limit
                     summaries.append(
                         ToolCallSummary(
                             name=safe_name(c["name"]),
                             arguments=None,
                             status="too_many_calls"
-                            if c["name"] in over_limit
+                            if exceeds_limit
                             else "tools_disabled",
                             duration_ms=0,
+                            result_code="too_many_tool_calls"
+                            if exceeds_limit
+                            else None,
                         )
                     )
                 status = "max_steps"

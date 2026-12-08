@@ -1359,7 +1359,8 @@ existing error codes, and raw Vertex `finishReason` stays inside provider parsin
 
 The new response fields and structured logs use allowlisted codes and names,
 booleans, and numeric counts. They exclude message text, tool arguments, queries,
-terms, titles, and card content. Debug fields stay outside provider history.
+terms, titles, and card content. The provider receives the original tool outputs
+without the new debug fields.
 
 Roll out the backend before the PR 2 frontend. Older clients ignore the additive
 fields and continue to handle the existing terminal event.

@@ -118,6 +118,7 @@ class AssistantSSE(StreamingResponse):
         with anyio.move_on_after(TERMINAL_SEND_GRACE_SECONDS):
             if send_timed_out and not terminal_started:
                 await _send_frame(send, _done(_answer([], "timeout", {})))
+                self.stop_reason = "timeout"
             await send({"type": "http.response.body", "body": b"", "more_body": False})
 
 

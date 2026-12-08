@@ -27,7 +27,6 @@
             "type": "string"
           },
           "steps": {
-            "default": [],
             "items": {
               "$ref": "#/components/schemas/AssistantStepSummary"
             },
@@ -3597,8 +3596,6 @@
             "anyOf": [
               {
                 "enum": [
-                  "ok",
-                  "needs_deck",
                   "deck_not_found",
                   "deck_archived",
                   "too_many_cards",
@@ -3606,6 +3603,8 @@
                   "invalid_tool_call",
                   "too_many_tool_calls",
                   "tool_unavailable",
+                  "ok",
+                  "needs_deck",
                   "complete",
                   "partial",
                   "empty"

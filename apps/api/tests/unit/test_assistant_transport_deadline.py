@@ -18,7 +18,7 @@ from app.main import create_app
 
 
 @pytest.mark.parametrize("mode", ["heartbeat", "disabled", "delta", "part"])
-def test_app_transport_write_keeps_terminal_event_within_deadline(mode):
+def test_app_transport_write_keeps_terminal_event_within_deadline(mode, capsys):
     async def scenario():
         app = create_app()
         settings = Settings(
@@ -145,3 +145,11 @@ def test_app_transport_write_keeps_terminal_event_within_deadline(mode):
             assert b": ping\n\n" not in bodies
 
     asyncio.run(scenario())
+    (event,) = [
+        event
+        for line in capsys.readouterr().out.splitlines()
+        if (event := json.loads(line))["event"] == "assistant_run_completed"
+    ]
+    assert event["stop_reason"] == (
+        "timeout" if mode in ("delta", "part") else "completed"
+    )

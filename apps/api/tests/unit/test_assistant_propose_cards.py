@@ -290,6 +290,7 @@ def test_second_proposal_on_disabled_final_step_is_too_many_calls(needs_deck):
     )
     assert provider.generate.call_args_list[1].args[0].tools_disabled
     assert [c.status for c in response.tool_calls] == ["ok", "too_many_calls"]
+    assert response.tool_calls[-1].result_code == "too_many_tool_calls"
 
 
 def test_proposal_and_search_share_batch_and_part_ordinals():

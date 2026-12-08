@@ -265,9 +265,10 @@ def assistant_messages(
         return result
     except GenerationFailure as failure:
         if failure.code == "provider_timeout":
-            outcome, error_code = "timeout", None
+            stop_reason = "timeout"
+            outcome, error_code = stop_reason, None
             return AssistantResponse(
-                reply=FALLBACK, tool_calls=[], stop_reason="timeout"
+                reply=FALLBACK, tool_calls=[], stop_reason=stop_reason
             )
         error = generation_error(failure)
         error_code = error.code

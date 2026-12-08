@@ -666,7 +666,11 @@ def test_assistant_json_timeout_logs_once_before_late_worker_finishes(
         assert response.json()["stop_reason"] == "timeout"
         assert response.json()["steps"] == []
         assert_run_event(
-            capsys.readouterr().out, response.headers["X-Request-ID"], "json", "timeout"
+            capsys.readouterr().out,
+            response.headers["X-Request-ID"],
+            "json",
+            "timeout",
+            stop_reason="timeout",
         )
     finally:
         release.set()

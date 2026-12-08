@@ -921,9 +921,10 @@ the final streaming step to `done`, including when the final stream times out.
 The `assistant_step` event keeps its original fields and adds `tools_disabled`,
 `final_reason`, and `tool_results`. Each logged tool result excludes arguments.
 `assistant_run_completed` adds `stop_reason` when the JSON loop returns a result or
-a normal SSE `done` frame is sent. The debug fields carry no message text, queries,
-terms, deck titles, or card data and stay outside provider history. Clients ignore
-unknown event names and part types, and validate known parts strictly. The page
+a normal SSE `done` frame is sent. The debug fields exclude message text, queries, terms,
+deck titles, and card data, and the provider receives the original tool outputs
+without these fields. Clients ignore unknown event names and part types, and
+validate known parts strictly. The page
 opts into `parts.v1`, collects card ids in emission order in page memory, and sends
 refs only from completed turns through `src/lib/assistant/history.ts`. Its mirrored
 12000-character, 20-message and 40-ref budgets drop oldest whole turns. A single
