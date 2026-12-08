@@ -1373,3 +1373,9 @@ reasons, token usage, step trace, and tool statuses, result codes, counts, and
 warning codes. The stream parser drops malformed optional data and the panel
 marks unavailable details. Debug data stays in page state and is excluded from
 assistant replies and model history.
+
+## 2026-12-09: Register read-only assistant tools in MCP (#150 PR 1)
+
+The in-process MCP server uses the assistant registry's read tier and runs
+owner-bound session tools in a worker thread. It maps tool deadlines to
+`tool_unavailable`. The server has no HTTP mount until PR 2.
