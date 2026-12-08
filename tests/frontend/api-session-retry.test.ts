@@ -118,7 +118,13 @@ it("SSE refreshes before starting and retries a pre-stream 401 only once", async
       () => {},
       new AbortController().signal,
     ),
-  ).resolves.toEqual({ stop: "completed", tools: [] });
+  ).resolves.toEqual({
+    stop: "completed",
+    tools: [],
+    steps: undefined,
+    usage: null,
+    requestId: undefined,
+  });
   expect(auth.ensureAccessToken).toHaveBeenCalledWith(30);
   expect(auth.refreshSession).toHaveBeenCalledTimes(1);
 });
@@ -209,7 +215,13 @@ it.each(["read", "review", "stream"])(
           ? page
           : operation === "review"
             ? review
-            : { stop: "completed", tools: [] },
+            : {
+                stop: "completed",
+                tools: [],
+                steps: undefined,
+                usage: null,
+                requestId: undefined,
+              },
     });
     expect(auth.refreshSession).toHaveBeenCalledTimes(1);
     expect(auth.expireSession).not.toHaveBeenCalled();
