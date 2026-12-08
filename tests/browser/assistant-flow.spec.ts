@@ -163,6 +163,12 @@ test("expands SSE debug details below tool attempts without horizontal overflow"
               tools_disabled: false,
               status: "tools_processed",
               tool_names: ["propose_cards"],
+            },
+            {
+              step: 2,
+              tools_disabled: true,
+              status: "completed",
+              tool_names: [],
               final_reason: "terminal_tool",
               usage,
             },
@@ -206,7 +212,8 @@ test("expands SSE debug details below tool attempts without horizontal overflow"
     "Stop reason: completed",
     "Final reason: terminal_tool",
     "Usage: input 12 · output 4 · total 16",
-    "Step 1 · tools enabled · tools_processed · final reason terminal_tool · usage in 12 / out 4",
+    "Step 1 · tools enabled · tools_processed · final reason none",
+    "Step 2 · tools disabled · completed · final reason terminal_tool · usage in 12 / out 4 / total 16",
     "Propose cards · ok · needs_deck · 7 decks",
   ]) {
     await expect(debug.getByText(line, { exact: true })).toBeVisible();

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { streamAssistantReply } from "$lib/api/client";
+import { ApiClientError, streamAssistantReply } from "$lib/api/client";
 
 vi.mock("$env/dynamic/public", () => ({
   env: { PUBLIC_API_BASE_URL: "https://api.example.test" },
@@ -146,6 +146,123 @@ it("drops malformed debug fields while keeping valid summaries", async () => {
     { name: "get_due_cards", status: "ok" },
   ]);
   expect("steps" in result ? result.steps : undefined).toEqual([step]);
+});
+
+const validDone = {
+  stop_reason: "completed",
+  tool_calls: [{ name: "get_due_cards", status: "ok" }],
+};
+const debugHeaders = { "X-Request-ID": "assistant-debug-request" };
+
+it.each([
+  { label: "non-array steps", steps: { ...step }, expected: undefined },
+  { label: "null entry", steps: [null, step], expected: [step] },
+  {
+    label: "invalid optional step values",
+    steps: [
+      step,
+      { ...step, step: 2, final_reason: "unknown_reason", usage: "invalid" },
+    ],
+    expected: [
+      step,
+      { step: 2, tools_disabled: true, status: "completed", tool_names: [] },
+    ],
+  },
+  {
+    label: "invalid nested token counts",
+    steps: [
+      step,
+      {
+        ...step,
+        step: 2,
+        usage: {
+          input_tokens: "12",
+          output_tokens: 4.5,
+          total_tokens: 16,
+          unknown_tokens: 20,
+        },
+      },
+    ],
+    expected: [step, { ...step, step: 2, usage: { total_tokens: 16 } }],
+  },
+])("tolerates $label", async ({ steps, expected }) => {
+  const result = await read([doneFrame({ ...validDone, steps })]);
+  expect(result.steps).toStrictEqual(expected);
+});
+
+it.each([
+  ["invalid stop reason", { stop_reason: "unknown_stop" }],
+  ["absent stop reason", { stop_reason: undefined }],
+  ["non-array tool calls", { tool_calls: {} }],
+  ["absent tool calls", { tool_calls: undefined }],
+  ["missing tool name", { tool_calls: [{ status: "ok" }] }],
+  ["non-string tool name", { tool_calls: [{ name: 1, status: "ok" }] }],
+  ["missing tool status", { tool_calls: [{ name: "get_due_cards" }] }],
+  [
+    "unknown tool status",
+    { tool_calls: [{ name: "get_due_cards", status: "unknown_status" }] },
+  ],
+])("rejects done with %s", async (_case, overrides) => {
+  await expect(
+    read([doneFrame({ ...validDone, ...overrides })], undefined, debugHeaders),
+  ).rejects.toMatchObject({
+    kind: "invalid_response",
+    retryable: true,
+    requestId: debugHeaders["X-Request-ID"],
+  });
+});
+
+it("accepts valid required done fields with malformed optional fields", async () => {
+  await expect(
+    read(
+      [doneFrame({ ...validDone, steps: "bad", usage: 7 })],
+      undefined,
+      debugHeaders,
+    ),
+  ).resolves.toEqual({
+    text: "",
+    stop: "completed",
+    tools: validDone.tool_calls,
+    steps: undefined,
+    usage: undefined,
+    requestId: debugHeaders["X-Request-ID"],
+  });
+});
+
+it.each([
+  {
+    label: "an SSE error",
+    tail: 'event: error\ndata: {"code":"generation_failed","message":"Generation failed.","retryable":true}\n\n',
+    error: {
+      kind: "api",
+      code: "generation_failed",
+      message: "Generation failed.",
+    },
+  },
+  {
+    label: "EOF",
+    tail: "",
+    error: {
+      kind: "invalid_response",
+      message: "The assistant response was interrupted.",
+    },
+  },
+  {
+    label: "malformed JSON",
+    tail: "event: done\ndata: {\n\n",
+    error: {
+      kind: "invalid_response",
+      message: "The assistant response was interrupted.",
+    },
+  },
+])("carries the header request ID after $label", async ({ tail, error }) => {
+  const result = read([delta("Partial reply."), tail], undefined, debugHeaders);
+  await expect(result).rejects.toBeInstanceOf(ApiClientError);
+  await expect(result).rejects.toMatchObject({
+    ...error,
+    retryable: true,
+    requestId: debugHeaders["X-Request-ID"],
+  });
 });
 
 it.each(["comments", "split", "crlf"])(

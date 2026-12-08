@@ -71,13 +71,14 @@
       ? toolLabels[tool.name]
       : "Unknown tool";
     const fields: string[] = [label, tool.status];
-    if (tool.result_code) fields.push(tool.result_code);
+    if (tool.result_code != null) fields.push(tool.result_code);
     for (const [key, singular, plural] of toolCountLabels) {
       const count = tool.counts?.[key];
       if (count !== undefined)
         fields.push(`${count} ${count === 1 ? singular : plural}`);
     }
     fields.push(...(tool.warning_codes ?? []));
+    if (tool.result_code == null) fields.push("result unavailable");
     return fields.join(" · ");
   }
 
@@ -87,7 +88,7 @@
       parts.push(`${step ? "in" : "input"} ${usage.input_tokens}`);
     if (typeof usage?.output_tokens === "number")
       parts.push(`${step ? "out" : "output"} ${usage.output_tokens}`);
-    if (typeof usage?.total_tokens === "number" && (!step || !parts.length))
+    if (typeof usage?.total_tokens === "number")
       parts.push(`total ${usage.total_tokens}`);
     return parts.join(step ? " / " : " · ");
   }
@@ -390,7 +391,6 @@
           : "Could not get a reply.";
       if (
         turn.reply ||
-        turn.cardIds.length ||
         turn.proposals.length ||
         turn.proposalStates?.length ||
         turn.clarificationQuestions?.length
