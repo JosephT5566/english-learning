@@ -168,6 +168,9 @@ it.each(["comments", "split", "crlf"])(
       text: "first second",
       stop: "completed",
       tools: [{ name: "get_due_cards", status: "ok" }],
+      steps: undefined,
+      usage: null,
+      requestId: undefined,
     });
   },
 );
@@ -267,6 +270,9 @@ it("delivers a strictly allow-listed card_proposal without disturbing text or to
     text: "A draft is ready.",
     stop: "completed",
     tools: [{ name: "get_due_cards", status: "ok" }],
+    steps: undefined,
+    usage: null,
+    requestId: undefined,
   });
 });
 

@@ -67,7 +67,7 @@ test("opens from navigation, shows tools and round trips memory-only card refs",
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await expect(page.getByText("Start with 間に合う.")).toBeVisible();
   await page.getByText("Tool call attempts · 1").click();
-  await expect(page.getByText("Get due cards")).toBeVisible();
+  await expect(page.getByText("Get due cards", { exact: true })).toBeVisible();
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(page.locator(".assistant-page")).toBeInViewport();

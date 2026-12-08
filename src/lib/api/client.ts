@@ -233,8 +233,17 @@ export type AssistantMessage = Omit<StreamMessage, "parts"> &
 type AssistantStop = components["schemas"]["AssistantResponse"]["stop_reason"];
 export type AssistantTool = Pick<
   components["schemas"]["ToolCallSummary"],
-  "name" | "status"
+  "name" | "status" | "result_code" | "counts" | "warning_codes"
 >;
+type AssistantStep = components["schemas"]["AssistantStepSummary"];
+type AssistantUsage = components["schemas"]["GenerationUsage"];
+type AssistantStreamResult = {
+  stop: AssistantStop;
+  tools: AssistantTool[];
+  steps?: AssistantStep[];
+  usage?: AssistantUsage | null;
+  requestId?: string;
+};
 
 export type ClarificationQuestion = {
   question_id: string;
@@ -401,11 +410,153 @@ function isUuid(value: unknown): value is string {
   );
 }
 
-function invalidAssistantStream(): ApiClientError {
+const assistantResultCodes = [
+  "deck_not_found",
+  "deck_archived",
+  "too_many_cards",
+  "clarification_limit",
+  "invalid_tool_call",
+  "too_many_tool_calls",
+  "tool_unavailable",
+  "ok",
+  "needs_deck",
+  "complete",
+  "partial",
+  "empty",
+] satisfies NonNullable<AssistantTool["result_code"]>[];
+const assistantCountKeys = [
+  "card_count",
+  "warning_count",
+  "deck_option_count",
+  "item_count",
+  "eligible_count",
+  "indexed_count",
+  "total_count",
+  "due_count",
+];
+const assistantStepStatuses = [
+  "tools_processed",
+  "answer_pending",
+  "completed",
+  "empty_reply",
+  "max_steps",
+  "timeout",
+] satisfies AssistantStep["status"][];
+const assistantFinalReasons = [
+  "terminal_tool",
+  "max_steps",
+  "timeout",
+  "answer_pending",
+  "no_tool_text",
+] satisfies NonNullable<AssistantStep["final_reason"]>[];
+const assistantUsageKeys = [
+  "input_tokens",
+  "output_tokens",
+  "total_tokens",
+] as const;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseAssistantUsage(
+  value: unknown,
+): AssistantUsage | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value)) return undefined;
+
+  const usage: AssistantUsage = {};
+  for (const key of assistantUsageKeys) {
+    const tokens = value[key];
+    if (
+      tokens === null ||
+      (typeof tokens === "number" && Number.isInteger(tokens))
+    )
+      usage[key] = tokens;
+  }
+  return Object.keys(usage).length ? usage : undefined;
+}
+
+function parseAssistantSteps(value: unknown): AssistantStep[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const steps: AssistantStep[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) continue;
+    const { step, tools_disabled, status, tool_names, final_reason, usage } =
+      entry;
+    const stepStatus = assistantStepStatuses.find((code) => code === status);
+    if (
+      typeof step !== "number" ||
+      !Number.isInteger(step) ||
+      typeof tools_disabled !== "boolean" ||
+      !stepStatus ||
+      !Array.isArray(tool_names) ||
+      !tool_names.every((name: unknown) => typeof name === "string")
+    )
+      continue;
+    const reason =
+      final_reason === null
+        ? null
+        : assistantFinalReasons.find((code) => code === final_reason);
+    const stepUsage = parseAssistantUsage(usage);
+    steps.push({
+      step,
+      tools_disabled,
+      status: stepStatus,
+      tool_names,
+      ...(reason !== undefined && { final_reason: reason }),
+      ...(stepUsage !== undefined && { usage: stepUsage }),
+    });
+  }
+  return steps;
+}
+
+function parseAssistantToolDebug(
+  tool: object,
+): Pick<AssistantTool, "result_code" | "counts" | "warning_codes"> {
+  const debug: Pick<AssistantTool, "result_code" | "counts" | "warning_codes"> =
+    {};
+  if ("result_code" in tool) {
+    const resultCode = tool.result_code;
+    const code =
+      resultCode === null
+        ? null
+        : assistantResultCodes.find((allowed) => allowed === resultCode);
+    if (code !== undefined) debug.result_code = code;
+  }
+  if ("counts" in tool) {
+    if (tool.counts === null) debug.counts = null;
+    if (isRecord(tool.counts)) {
+      const counts: Record<string, number> = {};
+      for (const key of assistantCountKeys) {
+        const value = tool.counts[key];
+        if (typeof value === "number" && Number.isInteger(value))
+          counts[key] = value;
+      }
+      if (Object.keys(counts).length) debug.counts = counts;
+    }
+  }
+  if ("warning_codes" in tool) {
+    if (tool.warning_codes === null) debug.warning_codes = null;
+    if (Array.isArray(tool.warning_codes)) {
+      const codes = tool.warning_codes.filter(
+        (code: unknown): code is "duplicate_term" => code === "duplicate_term",
+      );
+      if (codes.length || !tool.warning_codes.length)
+        debug.warning_codes = codes;
+    }
+  }
+  return debug;
+}
+
+function invalidAssistantStream(requestId?: string): ApiClientError {
   return new ApiClientError(
     "The assistant response was interrupted.",
     "invalid_response",
     true,
+    undefined,
+    undefined,
+    requestId,
   );
 }
 
@@ -417,7 +568,7 @@ export async function streamAssistantReply(
     capabilities?: "parts.v1"[];
     onPart?: (part: AssistantPart) => void;
   },
-): Promise<{ stop: AssistantStop; tools: AssistantTool[] }> {
+): Promise<AssistantStreamResult> {
   const response = await authenticatedResponse(
     "/v1/assistant/messages/stream",
     {
@@ -440,19 +591,20 @@ export async function streamAssistantReply(
       signal,
     },
   );
+  const requestId = response.headers.get("X-Request-ID") || undefined;
   const contentType = response.headers
     .get("Content-Type")
     ?.split(";")[0]
     ?.trim();
   if (!response.body || contentType !== "text/event-stream")
-    throw invalidAssistantStream();
+    throw invalidAssistantStream(requestId);
 
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) throw invalidAssistantStream();
+      if (done) throw invalidAssistantStream(requestId);
       buffer += value;
       let boundary = /\r?\n\r?\n/.exec(buffer);
       while (boundary) {
@@ -471,7 +623,7 @@ export async function streamAssistantReply(
         if (!["delta", "error", "done", "part"].includes(event)) continue;
         const payload: unknown = JSON.parse(data);
         if (typeof payload !== "object" || payload === null)
-          throw invalidAssistantStream();
+          throw invalidAssistantStream(requestId);
 
         if (event === "part") {
           if (
@@ -481,7 +633,8 @@ export async function streamAssistantReply(
               payload.type !== "clarification_question")
           )
             continue;
-          if (!isAssistantPart(payload)) throw invalidAssistantStream();
+          if (!isAssistantPart(payload))
+            throw invalidAssistantStream(requestId);
           options?.onPart?.(payload);
           continue;
         }
@@ -508,6 +661,7 @@ export async function streamAssistantReply(
             payload.retryable,
             undefined,
             payload.code,
+            requestId,
           );
         }
         if (
@@ -527,7 +681,7 @@ export async function streamAssistantReply(
               typeof tool.name !== "string" ||
               !("status" in tool)
             )
-              throw invalidAssistantStream();
+              throw invalidAssistantStream(requestId);
             switch (tool.status) {
               case "ok":
               case "invalid_call":
@@ -535,19 +689,33 @@ export async function streamAssistantReply(
               case "tool_unavailable":
               case "tools_disabled":
               case "timeout":
-                return { name: tool.name, status: tool.status };
+                return {
+                  name: tool.name,
+                  status: tool.status,
+                  ...parseAssistantToolDebug(tool),
+                };
               default:
-                throw invalidAssistantStream();
+                throw invalidAssistantStream(requestId);
             }
           });
-          return { stop: payload.stop_reason, tools };
+          return {
+            stop: payload.stop_reason,
+            tools,
+            steps: parseAssistantSteps(
+              "steps" in payload ? payload.steps : undefined,
+            ),
+            usage: parseAssistantUsage(
+              "usage" in payload ? payload.usage : undefined,
+            ),
+            requestId,
+          };
         }
-        throw invalidAssistantStream();
+        throw invalidAssistantStream(requestId);
       }
     }
   } catch (cause) {
     if (signal.aborted || cause instanceof ApiClientError) throw cause;
-    throw invalidAssistantStream();
+    throw invalidAssistantStream(requestId);
   } finally {
     void reader.cancel().catch(() => {});
     reader.releaseLock();
