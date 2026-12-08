@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import {
@@ -55,6 +61,119 @@ describe("assistant page composer and consent", () => {
       tools: [],
     });
   });
+
+  async function sendDebugQuestion() {
+    render(AssistantPage);
+    const input = await screen.findByLabelText("Ask the assistant");
+    await fireEvent.input(input, { target: { value: "Make a card" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  }
+
+  it("shows debug details below tool attempts and preserves their text and fold state", async () => {
+    api.streamAssistantReply.mockImplementationOnce(
+      async (_messages, ontext) => {
+        ontext("Choose a deck.");
+        return {
+          stop: "completed",
+          requestId: "assistant-debug-123",
+          usage: { input_tokens: 30, output_tokens: 9, total_tokens: 39 },
+          steps: [
+            {
+              step: 1,
+              tools_disabled: false,
+              status: "tools_processed",
+              tool_names: ["propose_cards"],
+              final_reason: "terminal_tool",
+            },
+            {
+              step: 2,
+              tools_disabled: true,
+              status: "completed",
+              tool_names: [],
+              usage: { input_tokens: 12, output_tokens: 4, total_tokens: 16 },
+            },
+          ],
+          tools: [
+            {
+              name: "propose_cards",
+              status: "ok",
+              result_code: "needs_deck",
+              counts: { deck_option_count: 7 },
+            },
+          ],
+        };
+      },
+    );
+
+    await sendDebugQuestion();
+    expect(
+      await screen.findByText("Choose a deck.", { exact: true }),
+    ).toBeVisible();
+    const attemptsSummary = await screen.findByText("Tool call attempts · 1");
+    const attempts = attemptsSummary.closest("details");
+    expect(attempts).not.toHaveAttribute("open");
+    const debugSummary = await screen.findByText("Debug details", {
+      exact: true,
+    });
+    const debug = debugSummary.closest("details");
+    if (!attempts || !debug) throw new Error("Expected two details elements");
+    expect(attempts.nextElementSibling).toBe(debug);
+    expect(debug).not.toHaveAttribute("open");
+
+    await fireEvent.click(attemptsSummary);
+    expect(
+      within(attempts).getByText("Propose cards", { exact: true }),
+    ).toBeVisible();
+    const attemptsText = attempts.textContent;
+    await fireEvent.click(debugSummary);
+    expect(debug).toHaveAttribute("open");
+    expect(attempts).toHaveAttribute("open");
+    expect(attempts.textContent).toBe(attemptsText);
+    for (const line of [
+      "Request ID: assistant-debug-123",
+      "Stop reason: completed",
+      "Final reason: terminal_tool",
+      "Usage: input 30 · output 9 · total 39",
+      "Step 1 · tools enabled · tools_processed · final reason terminal_tool",
+      "Step 2 · tools disabled · completed · final reason none · usage in 12 / out 4",
+      "Propose cards · ok · needs_deck · 7 decks",
+    ]) {
+      expect(within(debug).getByText(line, { exact: true })).toBeVisible();
+    }
+  });
+
+  it("waits for a tool-free legacy stream to end before showing unavailable debug details", async () => {
+    let finish = () => {};
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    api.streamAssistantReply.mockImplementationOnce(
+      async (_messages, ontext) => {
+        ontext("No tools needed.");
+        await gate;
+        return { stop: "completed", tools: [] };
+      },
+    );
+
+    await sendDebugQuestion();
+    expect(
+      await screen.findByText("No tools needed.", { exact: true }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Replying…" })).toBeDisabled();
+    expect(
+      screen.queryByText("Debug details", { exact: true }),
+    ).not.toBeInTheDocument();
+    finish();
+    await screen.findByRole("button", { name: "Send message" });
+    expect(screen.queryByText(/Tool call attempts/)).not.toBeInTheDocument();
+    await fireEvent.click(
+      await screen.findByText("Debug details", { exact: true }),
+    );
+    expect(screen.getByText("Request ID: unavailable")).toBeVisible();
+    expect(screen.getByText("Step trace unavailable")).toBeVisible();
+    expect(screen.getByText("No tools needed.", { exact: true })).toBeVisible();
+  });
+
   async function askClarification(
     overrides: Partial<ClarificationQuestion> = {},
   ) {

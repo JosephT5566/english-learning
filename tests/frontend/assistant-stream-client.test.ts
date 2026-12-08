@@ -22,6 +22,7 @@ const done = `event: done\ndata: ${JSON.stringify({ stop_reason: "completed", to
 async function read(
   chunks: string[],
   options?: Parameters<typeof streamAssistantReply>[3],
+  headers?: Record<string, string>,
 ) {
   vi.stubGlobal(
     "fetch",
@@ -34,7 +35,7 @@ async function read(
             controller.close();
           },
         }),
-        { headers: { "Content-Type": "text/event-stream" } },
+        { headers: { "Content-Type": "text/event-stream", ...headers } },
       ),
     ),
   );
@@ -49,6 +50,103 @@ async function read(
   );
   return { text, ...result };
 }
+
+const doneFrame = (payload: object) =>
+  `event: done\ndata: ${JSON.stringify(payload)}\n\n`;
+const step = {
+  step: 1,
+  tools_disabled: true,
+  status: "completed",
+  tool_names: [],
+  final_reason: "terminal_tool",
+  usage: { input_tokens: 12, output_tokens: 4, total_tokens: 16 },
+};
+
+it("returns debug summaries, usage, and the SSE request ID", async () => {
+  const tool = {
+    name: "propose_cards",
+    status: "ok",
+    result_code: "ok",
+    counts: { card_count: 2, warning_count: 1 },
+    warning_codes: ["duplicate_term"],
+  };
+  const usage = { input_tokens: 30, output_tokens: 9, total_tokens: 39 };
+  const result = await read(
+    [
+      delta("A draft is ready."),
+      doneFrame({
+        stop_reason: "completed",
+        tool_calls: [tool],
+        steps: [step],
+        usage,
+      }),
+    ],
+    undefined,
+    { "X-Request-ID": "assistant-debug-123" },
+  );
+
+  expect(result).toMatchObject({
+    text: "A draft is ready.",
+    stop: "completed",
+    tools: [tool],
+    steps: [step],
+    usage,
+    requestId: "assistant-debug-123",
+  });
+});
+
+it("accepts a legacy done without optional debug fields", async () => {
+  const result = await read([
+    delta("Ready."),
+    doneFrame({
+      stop_reason: "completed",
+      tool_calls: [{ name: "get_due_cards", status: "ok" }],
+    }),
+  ]);
+
+  expect(result).toMatchObject({
+    text: "Ready.",
+    stop: "completed",
+    tools: [{ name: "get_due_cards", status: "ok" }],
+  });
+  expect("steps" in result ? result.steps : undefined).toBeUndefined();
+});
+
+it("drops malformed debug fields while keeping valid summaries", async () => {
+  const result = await read([
+    delta("Choose a deck."),
+    doneFrame({
+      stop_reason: "completed",
+      tool_calls: [
+        {
+          name: "propose_cards",
+          status: "ok",
+          result_code: "needs_deck",
+          counts: { deck_option_count: 7, card_count: 1.5, private_count: 4 },
+          warning_codes: 123,
+        },
+        { name: "get_due_cards", status: "ok", result_code: "unknown_code" },
+      ],
+      steps: [step, { ...step, step: 2, status: "unknown_status" }],
+      usage: "invalid",
+    }),
+  ]);
+
+  expect(result).toMatchObject({ text: "Choose a deck.", stop: "completed" });
+  expect([null, undefined]).toContain(
+    "usage" in result ? result.usage : undefined,
+  );
+  expect(result.tools).toEqual([
+    {
+      name: "propose_cards",
+      status: "ok",
+      result_code: "needs_deck",
+      counts: { deck_option_count: 7 },
+    },
+    { name: "get_due_cards", status: "ok" },
+  ]);
+  expect("steps" in result ? result.steps : undefined).toEqual([step]);
+});
 
 it.each(["comments", "split", "crlf"])(
   "ignores %s while preserving text and tools",

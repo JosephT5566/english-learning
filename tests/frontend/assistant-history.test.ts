@@ -21,6 +21,31 @@ const turn = (changes: Partial<HistoryTurn> = {}): HistoryTurn => ({
 const parts = (card_ids: string[]) => [{ type: "card_refs", card_ids }];
 
 describe("assistant history", () => {
+  it("omits turn debug data from model request messages", () => {
+    const completed = turn({ cardIds: [ids[0]] });
+    const withDebug = {
+      ...completed,
+      debug: {
+        stop: "completed",
+        requestId: "assistant-debug-123",
+        usage: { input_tokens: 12, output_tokens: 4, total_tokens: 16 },
+        steps: [
+          {
+            step: 1,
+            tools_disabled: true,
+            status: "completed",
+            tool_names: [],
+            final_reason: "terminal_tool",
+          },
+        ],
+      },
+    };
+
+    expect(requestMessages([withDebug], "follow up")).toEqual(
+      requestMessages([completed], "follow up"),
+    );
+  });
+
   it("deduplicates emitted ids in order on their own completed turn", () => {
     const result = requestMessages(
       [turn({ cardIds: [ids[2], ids[0], ids[2], ids[1]] })],
