@@ -1378,4 +1378,5 @@ assistant replies and model history.
 
 The in-process MCP server uses the assistant registry's read tier and runs
 owner-bound session tools in a worker thread. It maps tool deadlines to
-`tool_unavailable`. The server has no HTTP mount until PR 2.
+`tool_unavailable`. Unexpected tool errors also return `tool_unavailable`.
+The server has no HTTP mount until PR 2.
