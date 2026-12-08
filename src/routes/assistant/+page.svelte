@@ -32,8 +32,10 @@
     type ProposalState,
   } from "$lib/assistant/history";
 
+  type StreamResult = Awaited<ReturnType<typeof streamAssistantReply>>;
   type Turn = HistoryTurn & {
     tools: AssistantTool[];
+    debug?: Partial<Omit<StreamResult, "tools">>;
     issue: string;
     proposals: Extract<AssistantPart, { type: "card_proposal" }>["payload"][];
   };
@@ -53,6 +55,43 @@
     tools_disabled: " · Rejected",
     timeout: " · Timed out",
   };
+  const toolCountLabels = [
+    ["card_count", "card", "cards"],
+    ["warning_count", "warning", "warnings"],
+    ["deck_option_count", "deck", "decks"],
+    ["item_count", "item", "items"],
+    ["eligible_count", "eligible", "eligible"],
+    ["indexed_count", "indexed", "indexed"],
+    ["total_count", "total", "total"],
+    ["due_count", "due", "due"],
+  ];
+
+  function debugToolLine(tool: AssistantTool): string {
+    const label = Object.hasOwn(toolLabels, tool.name)
+      ? toolLabels[tool.name]
+      : "Unknown tool";
+    const fields: string[] = [label, tool.status];
+    if (tool.result_code != null) fields.push(tool.result_code);
+    for (const [key, singular, plural] of toolCountLabels) {
+      const count = tool.counts?.[key];
+      if (count !== undefined)
+        fields.push(`${count} ${count === 1 ? singular : plural}`);
+    }
+    fields.push(...(tool.warning_codes ?? []));
+    if (tool.result_code == null) fields.push("result unavailable");
+    return fields.join(" · ");
+  }
+
+  function formatUsage(usage: StreamResult["usage"], step = false): string {
+    const parts: string[] = [];
+    if (typeof usage?.input_tokens === "number")
+      parts.push(`${step ? "in" : "input"} ${usage.input_tokens}`);
+    if (typeof usage?.output_tokens === "number")
+      parts.push(`${step ? "out" : "output"} ${usage.output_tokens}`);
+    if (typeof usage?.total_tokens === "number")
+      parts.push(`total ${usage.total_tokens}`);
+    return parts.join(step ? " / " : " · ");
+  }
   let turns = $state<Turn[]>([]);
   const pendingQuestion = $derived(latestUnansweredClarification(turns));
   let draft = $state("");
@@ -332,11 +371,13 @@
         },
       );
       if (version !== sessionVersion) return;
-      turn.tools = result.tools;
-      turn.complete = result.stop === "completed";
-      if (result.stop === "timeout")
+      const { tools, ...debug } = result;
+      turn.tools = tools;
+      turn.debug = debug;
+      turn.complete = debug.stop === "completed";
+      if (debug.stop === "timeout")
         turn.issue = "The assistant timed out. You can try again.";
-      if (result.stop === "max_steps")
+      if (debug.stop === "max_steps")
         turn.issue = "The assistant reached its tool-use limit.";
     } catch (cause) {
       if (version !== sessionVersion) return;
@@ -355,6 +396,10 @@
         turn.clarificationQuestions?.length
       ) {
         turn.issue = message;
+        turn.debug = {
+          requestId:
+            cause instanceof ApiClientError ? cause.requestId : undefined,
+        };
       } else {
         turns.pop();
         draft = question;
@@ -469,6 +514,41 @@
                       </li>
                     {/each}
                   </ul>
+                </details>
+              {/if}
+              {#if turn.debug}
+                {@const { requestId, stop, usage, steps } = turn.debug}
+                {@const finalReason = steps?.findLast(
+                  (step) => step.final_reason,
+                )?.final_reason}
+                <details>
+                  <summary>Debug details</summary>
+                  <p>Request ID: {requestId || "unavailable"}</p>
+                  <p>Stop reason: {stop ?? "unavailable"}</p>
+                  <p>Final reason: {finalReason ?? "unavailable"}</p>
+                  <p>Usage: {formatUsage(usage) || "unavailable"}</p>
+                  {#if steps?.length}
+                    <ul>
+                      {#each steps as step (step)}
+                        {@const stepUsage = formatUsage(step.usage, true)}
+                        <li>
+                          Step {step.step} · tools {step.tools_disabled
+                            ? "disabled"
+                            : "enabled"} · {step.status} · final reason {step.final_reason ??
+                            "none"}{stepUsage ? ` · usage ${stepUsage}` : ""}
+                        </li>
+                      {/each}
+                    </ul>
+                  {:else}
+                    <p>Step trace unavailable</p>
+                  {/if}
+                  {#if turn.tools.length}
+                    <ul>
+                      {#each turn.tools as tool (tool)}
+                        <li>{debugToolLine(tool)}</li>
+                      {/each}
+                    </ul>
+                  {/if}
                 </details>
               {/if}
             </div>

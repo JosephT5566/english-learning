@@ -1364,3 +1364,12 @@ without the new debug fields.
 
 Roll out the backend before the PR 2 frontend. Older clients ignore the additive
 fields and continue to handle the existing terminal event.
+
+## 2026-12-08: Show assistant Debug details (#147 PR 2)
+
+Signed-in users can expand Debug details below Tool call attempts on each
+finished turn that remains visible. It shows the SSE request ID, stop and final
+reasons, token usage, step trace, and tool statuses, result codes, counts, and
+warning codes. The stream parser drops malformed optional data and the panel
+marks unavailable details. Debug data stays in page state and is excluded from
+assistant replies and model history.

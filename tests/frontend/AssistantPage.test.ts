@@ -1,5 +1,11 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import {
   createPendingAssistantProposal,
@@ -17,8 +23,13 @@ const api = vi.hoisted(() => ({
   withdrawGenAIConsent: vi.fn(),
   streamAssistantReply: vi.fn(),
 }));
-vi.mock("$env/dynamic/public", () => ({ env: {} }));
+vi.mock("$env/dynamic/public", () => ({
+  env: { PUBLIC_API_BASE_URL: "https://api.example.test" },
+}));
 vi.mock("$lib/auth", () => ({
+  getTokenIfValid: () => "test-token",
+  ensureAccessToken: async () => "test-token",
+  getSessionGeneration: () => 0,
   getProfile: () => {
     const session = get(authSession);
     return session.kind === "authenticated" || session.kind === "expired"
@@ -30,6 +41,35 @@ vi.mock("$lib/api/client", async (original) => ({
   ...(await original<typeof import("$lib/api/client")>()),
   ...api,
 }));
+
+const event = (name: string, body: object) =>
+  `event: ${name}\ndata: ${JSON.stringify(body)}\n\n`;
+
+const streamError = event("error", {
+  code: "generation_failed",
+  message: "Generation failed.",
+  retryable: true,
+});
+
+async function respondWithSse(
+  body: string,
+  requestId = "assistant-debug-error",
+) {
+  const { streamAssistantReply } =
+    await vi.importActual<typeof import("$lib/api/client")>("$lib/api/client");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValueOnce(
+      new Response(body, {
+        headers: {
+          "Content-Type": "text/event-stream",
+          "X-Request-ID": requestId,
+        },
+      }),
+    ),
+  );
+  api.streamAssistantReply.mockImplementationOnce(streamAssistantReply);
+}
 
 const granted = { genai_consent_at: "2026-11-12T00:00:00Z" };
 describe("assistant page composer and consent", () => {
@@ -55,6 +95,295 @@ describe("assistant page composer and consent", () => {
       tools: [],
     });
   });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function sendDebugQuestion() {
+    render(AssistantPage);
+    const input = await screen.findByLabelText("Ask the assistant");
+    await fireEvent.input(input, { target: { value: "Make a card" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  }
+
+  it("shows debug details below tool attempts and preserves their text and fold state", async () => {
+    api.streamAssistantReply.mockImplementationOnce(
+      async (_messages, ontext) => {
+        ontext("Choose a deck.");
+        return {
+          stop: "completed",
+          requestId: "assistant-debug-123",
+          usage: { input_tokens: 30, output_tokens: 9, total_tokens: 39 },
+          steps: [
+            {
+              step: 1,
+              tools_disabled: false,
+              status: "tools_processed",
+              tool_names: ["propose_cards"],
+              final_reason: "terminal_tool",
+            },
+            {
+              step: 2,
+              tools_disabled: true,
+              status: "completed",
+              tool_names: [],
+              final_reason: null,
+              usage: { input_tokens: 12, output_tokens: 4, total_tokens: 16 },
+            },
+          ],
+          tools: [
+            {
+              name: "propose_cards",
+              status: "ok",
+              result_code: "needs_deck",
+              counts: { deck_option_count: 7 },
+            },
+          ],
+        };
+      },
+    );
+
+    await sendDebugQuestion();
+    expect(
+      await screen.findByText("Choose a deck.", { exact: true }),
+    ).toBeVisible();
+    const attemptsSummary = await screen.findByText("Tool call attempts · 1");
+    const attempts = attemptsSummary.closest("details");
+    expect(attempts).not.toHaveAttribute("open");
+    const debugSummary = await screen.findByText("Debug details", {
+      exact: true,
+    });
+    const debug = debugSummary.closest("details");
+    if (!attempts || !debug) throw new Error("Expected two details elements");
+    expect(attempts.nextElementSibling).toBe(debug);
+    expect(debug).not.toHaveAttribute("open");
+
+    await fireEvent.click(attemptsSummary);
+    expect(
+      within(attempts).getByText("Propose cards", { exact: true }),
+    ).toBeVisible();
+    const attemptsText = attempts.textContent;
+    await fireEvent.click(debugSummary);
+    expect(debug).toHaveAttribute("open");
+    expect(attempts).toHaveAttribute("open");
+    expect(attempts.textContent).toBe(attemptsText);
+    for (const line of [
+      "Request ID: assistant-debug-123",
+      "Stop reason: completed",
+      "Final reason: terminal_tool",
+      "Usage: input 30 · output 9 · total 39",
+      "Step 1 · tools enabled · tools_processed · final reason terminal_tool",
+      "Step 2 · tools disabled · completed · final reason none · usage in 12 / out 4 / total 16",
+      "Propose cards · ok · needs_deck · 7 decks",
+    ]) {
+      expect(within(debug).getByText(line, { exact: true })).toBeVisible();
+    }
+  });
+
+  it("waits for a tool-free legacy stream to end before showing unavailable debug details", async () => {
+    let finish = () => {};
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    api.streamAssistantReply.mockImplementationOnce(
+      async (_messages, ontext) => {
+        ontext("No tools needed.");
+        await gate;
+        return { stop: "completed", tools: [] };
+      },
+    );
+
+    await sendDebugQuestion();
+    expect(
+      await screen.findByText("No tools needed.", { exact: true }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Replying…" })).toBeDisabled();
+    expect(
+      screen.queryByText("Debug details", { exact: true }),
+    ).not.toBeInTheDocument();
+    finish();
+    await screen.findByRole("button", { name: "Send message" });
+    expect(screen.queryByText(/Tool call attempts/)).not.toBeInTheDocument();
+    await fireEvent.click(
+      await screen.findByText("Debug details", { exact: true }),
+    );
+    expect(screen.getByText("Request ID: unavailable")).toBeVisible();
+    expect(screen.getByText("Step trace unavailable")).toBeVisible();
+    expect(screen.getByText("No tools needed.", { exact: true })).toBeVisible();
+  });
+
+  it.each([undefined, null])(
+    "shows unavailable for a tool result of %s",
+    async (result_code) => {
+      await respondWithSse(
+        event("delta", { text: "Here are your due cards." }) +
+          event("done", {
+            stop_reason: "completed",
+            tool_calls: [{ name: "get_due_cards", status: "ok", result_code }],
+          }),
+      );
+      await sendDebugQuestion();
+      await fireEvent.click(await screen.findByText("Debug details"));
+      expect(
+        screen.getByText("Get due cards · ok · result unavailable", {
+          exact: true,
+        }),
+      ).toBeVisible();
+    },
+  );
+
+  it("removes a card-list-only failed turn and restores the draft", async () => {
+    await respondWithSse(
+      event("part", {
+        id: "card-list-part",
+        type: "card_list",
+        payload: {
+          purpose: "due",
+          items: [
+            { id: "card", deck_id: "deck", term: "harbor", meaning: "port" },
+          ],
+        },
+      }) + streamError,
+    );
+
+    await sendDebugQuestion();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Generation failed.",
+    );
+    expect(screen.getByLabelText("Ask the assistant")).toHaveValue(
+      "Make a card",
+    );
+    expect(
+      screen.queryByText("Make a card", { exact: true }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Debug details")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["an SSE error", streamError, "Generation failed."],
+    ["EOF", "", "The assistant response was interrupted."],
+    [
+      "malformed JSON",
+      "event: done\ndata: {\n\n",
+      "The assistant response was interrupted.",
+    ],
+  ])(
+    "shows debug details for a partial reply followed by %s",
+    async (_case, tail, message) => {
+      await respondWithSse(event("delta", { text: "Partial reply." }) + tail);
+      await sendDebugQuestion();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+      expect(screen.getByText("Partial reply.", { exact: true })).toBeVisible();
+      const summary = await screen.findByText("Debug details");
+      expect(summary.closest("details")).not.toHaveAttribute("open");
+      await fireEvent.click(summary);
+      expect(
+        screen.getByText("Request ID: assistant-debug-error"),
+      ).toBeVisible();
+      expect(screen.getByText("Stop reason: unavailable")).toBeVisible();
+      expect(screen.getByText("Step trace unavailable")).toBeVisible();
+    },
+  );
+
+  it.each(["timeout", "max_steps"])(
+    "shows debug details for a tool-free %s with empty steps",
+    async (stop_reason) => {
+      await respondWithSse(
+        event("done", { stop_reason, tool_calls: [], steps: [] }),
+      );
+      await sendDebugQuestion();
+
+      expect(screen.queryByText(/Tool call attempts/)).not.toBeInTheDocument();
+      await fireEvent.click(await screen.findByText("Debug details"));
+      expect(screen.getByText(`Stop reason: ${stop_reason}`)).toBeVisible();
+      expect(screen.getByText("Step trace unavailable")).toBeVisible();
+    },
+  );
+
+  it("renders repeated step ordinals and keeps debug data out of the next request", async () => {
+    const requestId = "private-request-id";
+    const privateTool = "private-tool-name";
+    const privateFields = [
+      privateTool,
+      "private-tool-argument",
+      "private-result-code",
+      "private-count-key",
+      "private-final-reason",
+      "private-step-status",
+    ];
+    await respondWithSse(
+      event("delta", { text: "First answer." }) +
+        event("done", {
+          stop_reason: "completed",
+          tool_calls: [
+            {
+              name: privateTool,
+              status: "ok",
+              arguments: { term: "private-tool-argument" },
+              result_code: "private-result-code",
+              counts: { "private-count-key": 7 },
+            },
+          ],
+          steps: [
+            {
+              step: 1,
+              tools_disabled: false,
+              status: "tools_processed",
+              tool_names: [privateTool],
+              final_reason: null,
+            },
+            {
+              step: 1,
+              tools_disabled: true,
+              status: "completed",
+              tool_names: [],
+              final_reason: "answer_pending",
+            },
+            {
+              step: 2,
+              tools_disabled: true,
+              status: "private-step-status",
+              tool_names: [],
+            },
+            {
+              step: 3,
+              tools_disabled: true,
+              status: "completed",
+              tool_names: [],
+              final_reason: "private-final-reason",
+            },
+          ],
+        }),
+      requestId,
+    );
+    await sendDebugQuestion();
+    const summary = await screen.findByText("Debug details");
+    await fireEvent.click(summary);
+    const debug = summary.closest("details");
+    if (!debug) throw new Error("Expected Debug details");
+    for (const line of [
+      `Request ID: ${requestId}`,
+      "Step 1 · tools enabled · tools_processed · final reason none",
+      "Step 1 · tools disabled · completed · final reason answer_pending",
+      "Unknown tool · ok · result unavailable",
+    ]) {
+      expect(within(debug).getByText(line, { exact: true })).toBeVisible();
+    }
+    for (const value of privateFields) {
+      expect(debug.textContent).not.toContain(value);
+    }
+
+    await fireEvent.input(screen.getByLabelText("Ask the assistant"), {
+      target: { value: "Follow up" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(api.streamAssistantReply.mock.calls[1][0]).toEqual([
+      { role: "user", content: "Make a card" },
+      { role: "assistant", content: "First answer." },
+      { role: "user", content: "Follow up" },
+    ]);
+  });
+
   async function askClarification(
     overrides: Partial<ClarificationQuestion> = {},
   ) {

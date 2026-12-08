@@ -67,7 +67,7 @@ test("opens from navigation, shows tools and round trips memory-only card refs",
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await expect(page.getByText("Start with 間に合う.")).toBeVisible();
   await page.getByText("Tool call attempts · 1").click();
-  await expect(page.getByText("Get due cards")).toBeVisible();
+  await expect(page.getByText("Get due cards", { exact: true })).toBeVisible();
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(page.locator(".assistant-page")).toBeInViewport();
@@ -138,6 +138,98 @@ test("opens from navigation, shows tools and round trips memory-only card refs",
     messages: [{ role: "user", content: "New account question" }],
     capabilities: ["parts.v1"],
   });
+});
+
+test("expands SSE debug details below tool attempts without horizontal overflow", async ({
+  page,
+}) => {
+  const requestId = "assistant-debug-" + "a".repeat(180);
+  const usage = { input_tokens: 12, output_tokens: 4, total_tokens: 16 };
+  await page.route("**/v1/assistant/messages/stream", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      headers: {
+        "X-Request-ID": requestId,
+        "Access-Control-Expose-Headers": "X-Request-ID",
+      },
+      body:
+        event("delta", { text: "Choose a deck." }) +
+        event("done", {
+          stop_reason: "completed",
+          usage,
+          steps: [
+            {
+              step: 1,
+              tools_disabled: false,
+              status: "tools_processed",
+              tool_names: ["propose_cards"],
+            },
+            {
+              step: 2,
+              tools_disabled: true,
+              status: "completed",
+              tool_names: [],
+              final_reason: "terminal_tool",
+              usage,
+            },
+          ],
+          tool_calls: [
+            {
+              name: "propose_cards",
+              arguments: {},
+              duration_ms: 1,
+              status: "ok",
+              result_code: "needs_deck",
+              counts: { deck_option_count: 7 },
+            },
+          ],
+        }),
+    }),
+  );
+
+  await page.goto("./assistant");
+  await page
+    .getByRole("textbox", { name: "Ask the assistant" })
+    .fill("Make a card");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(page.getByText("Choose a deck.", { exact: true })).toBeVisible();
+
+  const summary = page.getByText("Debug details", { exact: true });
+  const debug = page.locator("details").filter({ has: summary });
+  await expect(summary).toBeVisible();
+  expect(
+    await debug.evaluate((element) =>
+      element.previousElementSibling
+        ?.querySelector("summary")
+        ?.textContent?.trim(),
+    ),
+  ).toBe("Tool call attempts · 1");
+  await expect(debug).not.toHaveAttribute("open", "");
+  await summary.click();
+  await expect(debug).toHaveAttribute("open", "");
+  for (const line of [
+    `Request ID: ${requestId}`,
+    "Stop reason: completed",
+    "Final reason: terminal_tool",
+    "Usage: input 12 · output 4 · total 16",
+    "Step 1 · tools enabled · tools_processed · final reason none",
+    "Step 2 · tools disabled · completed · final reason terminal_tool · usage in 12 / out 4 / total 16",
+    "Propose cards · ok · needs_deck · 7 decks",
+  ]) {
+    await expect(debug.getByText(line, { exact: true })).toBeVisible();
+  }
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(page.locator(".assistant-page")).toBeInViewport();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+    expect(
+      await debug.evaluate((element) => element.scrollWidth),
+    ).toBeLessThanOrEqual(
+      await debug.evaluate((element) => element.clientWidth),
+    );
+  }
 });
 
 test("handles consent 403, then keeps a partial reply on timeout and stream failure", async ({
