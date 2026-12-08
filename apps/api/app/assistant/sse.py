@@ -15,6 +15,7 @@ from app.assistant.clarification import question_text
 from app.assistant.loop import (
     FALLBACK,
     AssistantResponse,
+    AssistantStepSummary,
     add_usage,
     emit_run_completed,
     emit_step,
@@ -50,6 +51,7 @@ class AssistantSSE(StreamingResponse):
         self.started_at = time.monotonic()
         self.outcome = "disconnected"
         self.error_code = None
+        self.stop_reason = None
 
     async def __call__(self, scope, receive, send):
         # ASGI 2.4 may report a disconnect only at the next failed send.
@@ -70,7 +72,12 @@ class AssistantSSE(StreamingResponse):
                 group.cancel_scope.cancel()
         finally:
             emit_run_completed(
-                self.request_id, "sse", self.started_at, self.outcome, self.error_code
+                self.request_id,
+                "sse",
+                self.started_at,
+                self.outcome,
+                self.error_code,
+                stop_reason=self.stop_reason,
             )
 
     async def stream_response(self, send):
@@ -97,6 +104,8 @@ class AssistantSSE(StreamingResponse):
                     raise TimeoutError
                 with anyio.fail_after(remaining):
                     await _send_frame(send, frame)
+                if terminal_started and frame.name == "done":
+                    self.stop_reason = frame.data["stop_reason"]
         except TimeoutError:
             send_timed_out = True
             if not terminal_started:
@@ -109,6 +118,7 @@ class AssistantSSE(StreamingResponse):
         with anyio.move_on_after(TERMINAL_SEND_GRACE_SECONDS):
             if send_timed_out and not terminal_started:
                 await _send_frame(send, _done(_answer([], "timeout", {})))
+                self.stop_reason = "timeout"
             await send({"type": "http.response.body", "body": b"", "more_body": False})
 
 
@@ -152,11 +162,28 @@ def _done(response, error_code=None):
     )
 
 
-def _answer(tool_calls, stop_reason, totals):
+def _answer(tool_calls, stop_reason, totals, *, pending=None, step_usage=None):
+    steps = []
+    if pending is not None:
+        add_usage(totals, step_usage)
+        steps = [
+            *pending.steps,
+            AssistantStepSummary(
+                step=pending.step,
+                tools_disabled=True,
+                status=stop_reason,
+                tool_names=[],
+                final_reason="timeout"
+                if stop_reason == "timeout"
+                else pending.final_reason,
+                usage=step_usage,
+            ),
+        ]
     return AssistantResponse(
         reply="",
         tool_calls=tool_calls,
         stop_reason=stop_reason,
+        steps=steps,
         usage=GenerationUsage(**totals) if totals else None,
     )
 
@@ -271,8 +298,15 @@ async def stream_events(
         status = "completed" if has_text else "max_steps"
         if not has_text:
             yield _Frame("delta", {"text": FALLBACK})
-        add_usage(pending.totals, step_usage)
-        yield _done(_answer(pending.tool_calls, status, pending.totals))
+        yield _done(
+            _answer(
+                pending.tool_calls,
+                status,
+                pending.totals,
+                pending=pending,
+                step_usage=step_usage,
+            )
+        )
     except (TimeoutError, GenerationFailure) as failure:
         if isinstance(failure, TimeoutError) or failure.code == "provider_timeout":
             status = "timeout"
@@ -287,9 +321,15 @@ async def stream_events(
             if pending is None:
                 yield _done(_answer([], status, {}), error_code)
             else:
-                add_usage(pending.totals, step_usage)
                 yield _done(
-                    _answer(pending.tool_calls, status, pending.totals), error_code
+                    _answer(
+                        pending.tool_calls,
+                        status,
+                        pending.totals,
+                        pending=pending,
+                        step_usage=step_usage,
+                    ),
+                    error_code,
                 )
         else:
             error = generation_error(failure)
@@ -326,4 +366,7 @@ async def stream_events(
                 pending.started,
                 GenerationUsage(**logged_usage) if step_usage is not None else None,
                 model_id,
+                tools_disabled=True,
+                final_reason="timeout" if status == "timeout" else pending.final_reason,
+                tool_results=[],
             )

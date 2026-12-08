@@ -191,7 +191,14 @@ def test_builder_allowlist_and_suppression(name, purpose):
 def test_timeout_response_carries_private_parts_before_done():
     result = prepared(timeout=True)
     assert isinstance(result, AssistantResponse)
-    assert set(result.model_dump()) == {"reply", "tool_calls", "stop_reason", "usage"}
+    assert set(result.model_dump()) == {
+        "reply",
+        "tool_calls",
+        "stop_reason",
+        "usage",
+        "steps",
+    }
+    assert [step.status for step in result.steps] == ["tools_processed", "timeout"]
 
     async def scenario():
         active, opened, _ = await capture(timeout=True)

@@ -145,6 +145,28 @@ def test_sse_delivers_text_before_upstream_finishes(
                     "output_tokens": 0,
                     "total_tokens": None,
                 },
+                "steps": [
+                    {
+                        "step": 1,
+                        "tools_disabled": False,
+                        "status": "answer_pending",
+                        "tool_names": [],
+                        "final_reason": None,
+                        "usage": None,
+                    },
+                    {
+                        "step": 2,
+                        "tools_disabled": True,
+                        "status": "completed",
+                        "tool_names": [],
+                        "final_reason": "answer_pending",
+                        "usage": {
+                            "input_tokens": None,
+                            "output_tokens": 0,
+                            "total_tokens": None,
+                        },
+                    },
+                ],
             }
             end = await asyncio.wait_for(outgoing.get(), 5)
             assert not end["more_body"] and not end["body"]
@@ -157,7 +179,11 @@ def test_sse_delivers_text_before_upstream_finishes(
     output = capsys.readouterr().out
     request_id = response_headers[b"x-request-id"].decode()
     shared.assert_run_event(
-        output, request_id, "sse", "disconnected" if disconnect else "completed"
+        output,
+        request_id,
+        "sse",
+        "disconnected" if disconnect else "completed",
+        stop_reason=None if disconnect else "completed",
     )
     steps = shared.log_events(output, "assistant_step")
     assert [step["step"] for step in steps] == [1, 2]
@@ -232,6 +258,7 @@ def test_sse_failure_after_delta(
         "sse",
         "timeout" if event == "done" else "error",
         f"generation_{failure}",
+        stop_reason="timeout" if event == "done" else None,
     )
 
 
@@ -286,10 +313,38 @@ def test_sse_tool_rounds_use_rls_release_connections_and_cap_calls(
     assert checked_out() == 0
     assert "PRIVATE_PLANNING" not in response.text
     assert "opaque" not in response.text
-    assert "total_count" not in response.text
     assert "event: delta" in response.text
     assert response.text.count("event: done") == 1
     assert response.text.count('"status":"ok"') == 2
+    allowed_counts = {
+        "card_count",
+        "warning_count",
+        "deck_option_count",
+        "item_count",
+        "eligible_count",
+        "indexed_count",
+        "total_count",
+        "due_count",
+    }
+    stats_summaries = 0
+    for frame in response.text.strip().split("\n\n"):
+        if frame.startswith("event: done\n"):
+            _, data = frame.splitlines()
+            done = json.loads(data.removeprefix("data: "))
+            for summary in done["tool_calls"]:
+                counts = summary.pop("counts")
+                if counts is not None:
+                    assert isinstance(counts, dict)
+                    assert counts.keys() <= allowed_counts
+                    assert all(type(value) is int for value in counts.values())
+                if summary["name"] == "get_review_stats":
+                    assert summary["result_code"] == "ok"
+                    assert counts == {"total_count": 0, "due_count": 0}
+                    stats_summaries += 1
+            frame = json.dumps(done)
+        assert "total_count" not in frame
+        assert "due_count" not in frame
+    assert stats_summaries == 2
     api_client.app.state.embedding_provider.query_embedding.assert_not_called()
     with api_client.app.state.database_session_factory() as session:
         from sqlalchemy import text
@@ -468,6 +523,16 @@ def test_sse_early_provider_timeout_logs_stable_code(
         "tool_calls": [],
         "stop_reason": "timeout",
         "usage": None,
+        "steps": [
+            {
+                "step": 1,
+                "tools_disabled": False,
+                "status": "timeout",
+                "tool_names": [] if stage == "planning" else ["get_review_stats"],
+                "final_reason": "timeout",
+                "usage": None,
+            }
+        ],
     }
     provider.stream.assert_not_called()
     shared.assert_run_event(
@@ -476,6 +541,7 @@ def test_sse_early_provider_timeout_logs_stable_code(
         "sse",
         "timeout",
         "generation_provider_timeout",
+        stop_reason="timeout",
     )
 
 
@@ -520,6 +586,8 @@ class HeartbeatHarness:
                     totals={},
                     tool_calls=[],
                     step=1,
+                    steps=[],
+                    final_reason="max_steps",
                     started=self.started,
                 )
             finally:
@@ -669,7 +737,7 @@ def test_sse_no_heartbeat_when_prepare_is_fast():
         assert harness.settings.assistant_sse_heartbeat_seconds == 15
         assert [body for _, body in harness.bodies()] == [
             b'event: delta\ndata: {"text":"first"}\n\n',
-            b'event: done\ndata: {"tool_calls":[],"stop_reason":"completed","usage":null}\n\n',
+            b'event: done\ndata: {"tool_calls":[],"stop_reason":"completed","usage":null,"steps":[{"step":1,"tools_disabled":true,"status":"completed","tool_names":[],"final_reason":"max_steps","usage":null}]}\n\n',
         ]
 
     asyncio.run(scenario())
@@ -683,7 +751,7 @@ def test_sse_heartbeat_stops_at_deadline():
         assert harness.messages[-1][0] - harness.started < 2
         assert all(stamp < harness.deadline for stamp in harness.pings())
         assert harness.events() == [
-            b'event: done\ndata: {"tool_calls":[],"stop_reason":"timeout","usage":null}\n\n'
+            b'event: done\ndata: {"tool_calls":[],"stop_reason":"timeout","usage":null,"steps":[]}\n\n'
         ]
         assert harness.observed == [True]
 
@@ -698,7 +766,7 @@ def test_sse_default_deadline_times_out_before_cloud_run_cap():
         assert harness.settings.assistant_timeout_seconds == 25
         assert 25 <= harness.messages[-1][0] - harness.started < 30
         assert harness.events() == [
-            b'event: done\ndata: {"tool_calls":[],"stop_reason":"timeout","usage":null}\n\n'
+            b'event: done\ndata: {"tool_calls":[],"stop_reason":"timeout","usage":null,"steps":[]}\n\n'
         ]
 
     asyncio.run(scenario())
@@ -804,7 +872,15 @@ def test_sse_parts_legacy_bytes_and_negotiated_due(api_client, provider, monkeyp
     )
     assert b"\n\n".join(frames[1:]) == baseline.content
     done = json.loads(baseline.content.split(b"event: done\ndata: ")[1])
-    assert set(done) == {"tool_calls", "stop_reason", "usage"}
+    assert set(done) == {"tool_calls", "stop_reason", "usage", "steps"}
+    assert [step["status"] for step in done["steps"]] == [
+        "tools_processed",
+        "completed",
+    ]
+    assert done["steps"][-1]["final_reason"] == "max_steps"
+    assert done["tool_calls"][0]["counts"] == {
+        "item_count": len(part["payload"]["items"])
+    }
     assert done["stop_reason"] == "completed"
 
 
@@ -829,7 +905,7 @@ def test_sse_legacy_due_wire_regression(api_client, provider, monkeypatch):
     assert response.status_code == 200
     assert response.content == (
         b'event: delta\ndata: {"text":"Review harbor."}\n\n'
-        b'event: done\ndata: {"tool_calls":[{"name":"get_due_cards","arguments":{"target_language":"en","limit":5},"status":"ok","duration_ms":0}],"stop_reason":"completed","usage":null}\n\n'
+        b'event: done\ndata: {"tool_calls":[{"name":"get_due_cards","arguments":{"target_language":"en","limit":5},"status":"ok","duration_ms":0,"result_code":"ok","counts":{"item_count":1},"warning_codes":null}],"stop_reason":"completed","usage":null,"steps":[{"step":1,"tools_disabled":false,"status":"tools_processed","tool_names":["get_due_cards"],"final_reason":null,"usage":null},{"step":2,"tools_disabled":true,"status":"completed","tool_names":[],"final_reason":"max_steps","usage":null}]}\n\n'
     )
 
 

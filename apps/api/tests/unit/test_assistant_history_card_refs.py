@@ -95,7 +95,7 @@ def test_old_history_generation_request_and_sse_bytes(harness):
     assert request.tools_disabled is True
     assert (
         response.content
-        == b'event: delta\ndata: {"text":"Answer"}\n\nevent: done\ndata: {"tool_calls":[],"stop_reason":"completed","usage":null}\n\n'
+        == b'event: delta\ndata: {"text":"Answer"}\n\nevent: done\ndata: {"tool_calls":[],"stop_reason":"completed","usage":null,"steps":[{"step":1,"tools_disabled":true,"status":"completed","tool_names":[],"final_reason":"max_steps","usage":null}]}\n\n'
     )
     harness.resolver.assert_not_called()
 
@@ -125,7 +125,7 @@ def test_history_resolver_conversion_in_client_order(harness, resolved_ids, caps
     assert harness.captured[0].contents[1] == {"role": "model", "parts": expected}
     assert (
         response.content
-        == b'event: delta\ndata: {"text":"Answer"}\n\nevent: done\ndata: {"tool_calls":[],"stop_reason":"completed","usage":null}\n\n'
+        == b'event: delta\ndata: {"text":"Answer"}\n\nevent: done\ndata: {"tool_calls":[],"stop_reason":"completed","usage":null,"steps":[{"step":1,"tools_disabled":true,"status":"completed","tool_names":[],"final_reason":"max_steps","usage":null}]}\n\n'
     )
     output = capsys.readouterr().out
     assert all(id not in output for id in IDS)
@@ -230,7 +230,7 @@ def test_history_reread_deadline_never_calls_provider(harness):
     assert terminal_sent[0] <= deadline + TERMINAL_SEND_GRACE_SECONDS
     assert (
         response.content
-        == b'event: done\ndata: {"tool_calls":[],"stop_reason":"timeout","usage":null}\n\n'
+        == b'event: done\ndata: {"tool_calls":[],"stop_reason":"timeout","usage":null,"steps":[]}\n\n'
     )
     harness.provider.generate.assert_not_called()
     harness.provider.stream.assert_not_called()
