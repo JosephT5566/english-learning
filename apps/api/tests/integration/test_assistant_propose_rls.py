@@ -256,7 +256,14 @@ def test_proposal_without_parts_keeps_model_answer_and_writes_nothing(
         )
         assert response.status_code == 200
         assert response.json()["reply"] == "These are editable drafts."
-        assert set(response.json()) == {"reply", "tool_calls", "stop_reason", "usage"}
+        assert set(response.json()) == {
+            "reply",
+            "tool_calls",
+            "stop_reason",
+            "usage",
+            "steps",
+        }
+        assert response.json()["steps"][-1]["final_reason"] == "terminal_tool"
         final_request = provider.generate.call_args_list[-1].args[0]
         assert final_request.tools_disabled
         responses.append(function_response(final_request))

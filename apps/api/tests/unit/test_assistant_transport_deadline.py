@@ -42,6 +42,8 @@ def test_app_transport_write_keeps_terminal_event_within_deadline(mode):
                 totals={},
                 tool_calls=[],
                 step=1,
+                steps=[],
+                final_reason="max_steps",
                 started=started,
                 **(
                     {

@@ -1348,3 +1348,18 @@ when only the title is available. Model credit is unverified and may be wrong.
 #143 will use the same status row for its warning icon on failed or quota-limited
 cards. Those states are mutually exclusive with credit. #143 remains pending
 and may conflict with this change in the `SwipeCards.svelte` status block when merged.
+
+## 2026-12-08: Add assistant debug fields to the backend contract (#147 PR 1)
+
+Add optional result codes, counts, and warning codes to tool summaries, plus a
+step trace to both the JSON response and SSE `done`. Tool status still describes
+the call, so a successful call that needs a deck keeps `status: "ok"`. The loop
+records why it entered or ended the final step. Provider failures keep their
+existing error codes, and raw Vertex `finishReason` stays inside provider parsing.
+
+The new response fields and structured logs use allowlisted codes and names,
+booleans, and numeric counts. They exclude message text, tool arguments, queries,
+terms, titles, and card content. Debug fields stay outside provider history.
+
+Roll out the backend before the PR 2 frontend. Older clients ignore the additive
+fields and continue to handle the existing terminal event.

@@ -426,12 +426,34 @@ export interface components {
             /** Reply */
             reply: string;
             /**
+             * Steps
+             * @default []
+             */
+            steps: components["schemas"]["AssistantStepSummary"][];
+            /**
              * Stop Reason
              * @enum {string}
              */
             stop_reason: "completed" | "max_steps" | "timeout";
             /** Tool Calls */
             tool_calls: components["schemas"]["ToolCallSummary"][];
+            usage?: components["schemas"]["GenerationUsage"] | null;
+        };
+        /** AssistantStepSummary */
+        AssistantStepSummary: {
+            /** Final Reason */
+            final_reason?: ("terminal_tool" | "max_steps" | "timeout" | "answer_pending" | "no_tool_text") | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "tools_processed" | "answer_pending" | "completed" | "empty_reply" | "max_steps" | "timeout";
+            /** Step */
+            step: number;
+            /** Tool Names */
+            tool_names: string[];
+            /** Tools Disabled */
+            tools_disabled: boolean;
             usage?: components["schemas"]["GenerationUsage"] | null;
         };
         /** AssistantStreamRequest */
@@ -1420,15 +1442,23 @@ export interface components {
             arguments: {
                 [key: string]: unknown;
             } | null;
+            /** Counts */
+            counts?: {
+                [key: string]: number;
+            } | null;
             /** Duration Ms */
             duration_ms: number;
             /** Name */
             name: string;
+            /** Result Code */
+            result_code?: ("ok" | "needs_deck" | "deck_not_found" | "deck_archived" | "too_many_cards" | "clarification_limit" | "invalid_tool_call" | "too_many_tool_calls" | "tool_unavailable" | "complete" | "partial" | "empty") | null;
             /**
              * Status
              * @enum {string}
              */
             status: "ok" | "invalid_call" | "too_many_calls" | "tool_unavailable" | "tools_disabled" | "timeout";
+            /** Warning Codes */
+            warning_codes?: "duplicate_term"[] | null;
         };
         /** TransitionState */
         TransitionState: {
@@ -1572,7 +1602,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Server-Sent Events. Each data field is JSON. delta: {text: string}. part: {id: string, type: string, payload: object}. Parts are sent only when the request declares parts.v1, always before the terminal event. Clients must ignore unknown part types. done: {tool_calls: ToolCallSummary[], stop_reason: completed | max_steps | timeout, usage: GenerationUsage | null}. error: {code: string, message: string, retryable: boolean}. A connected client receives exactly one terminal done or error event. : ping comment lines may arrive before the first event and must be ignored. */
+            /** @description Server-Sent Events. Each data field is JSON. delta: {text: string}. part: {id: string, type: string, payload: object}. Parts are sent only when the request declares parts.v1, always before the terminal event. Clients must ignore unknown part types. done: {tool_calls: ToolCallSummary[], stop_reason: completed | max_steps | timeout, usage: GenerationUsage | null, steps: AssistantStepSummary[]}. error: {code: string, message: string, retryable: boolean}. A connected client receives exactly one terminal done or error event. : ping comment lines may arrive before the first event and must be ignored. */
             200: {
                 headers: {
                     [name: string]: unknown;

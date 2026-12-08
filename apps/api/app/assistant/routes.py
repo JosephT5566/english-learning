@@ -257,9 +257,11 @@ def assistant_messages(
             )
 
     outcome, error_code = "error", "internal_error"
+    stop_reason = None
     try:
         result = bounded_call(orchestrate, deadline - time.monotonic())
-        outcome, error_code = result.stop_reason, result._terminal_error_code
+        stop_reason = result.stop_reason
+        outcome, error_code = stop_reason, result._terminal_error_code
         return result
     except GenerationFailure as failure:
         if failure.code == "provider_timeout":
@@ -286,7 +288,14 @@ def assistant_messages(
             run_closed = True
             started_at = run_started_at
         if started_at is not None:
-            emit_run_completed(request_id, "json", started_at, outcome, error_code)
+            emit_run_completed(
+                request_id,
+                "json",
+                started_at,
+                outcome,
+                error_code,
+                stop_reason=stop_reason,
+            )
 
 
 @router.post(
@@ -301,7 +310,7 @@ def assistant_messages(
                 "Parts are sent only when the request declares parts.v1, always before "
                 "the terminal event. Clients must ignore unknown part types. "
                 "done: {tool_calls: ToolCallSummary[], stop_reason: completed | max_steps | timeout, "
-                "usage: GenerationUsage | null}. "
+                "usage: GenerationUsage | null, steps: AssistantStepSummary[]}. "
                 "error: {code: string, message: string, retryable: boolean}. "
                 "A connected client receives exactly one terminal done or error event. "
                 ": ping comment lines may arrive before the first event and must be ignored."

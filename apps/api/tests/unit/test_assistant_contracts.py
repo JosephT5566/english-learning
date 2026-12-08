@@ -303,7 +303,21 @@ def test_assistant_loop_caps_steps_disables_last_tools_and_logs_privately(capsys
             "duration_ms",
             "usage",
             "model_id",
+            "tools_disabled",
+            "final_reason",
+            "tool_results",
         }
+        assert log["tools_disabled"] is (step == 3)
+        assert log["final_reason"] == ("max_steps" if step == 3 else None)
+        assert log["tool_results"] == [
+            {
+                "name": "get_review_stats",
+                "status": "tools_disabled" if step == 3 else "ok",
+                "result_code": None if step == 3 else "ok",
+                "counts": None,
+                "warning_codes": None,
+            }
+        ]
         assert (
             log["model_id"]
             == provider.generate.call_args_list[step - 1].kwargs["model"]

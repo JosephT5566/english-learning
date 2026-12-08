@@ -234,7 +234,22 @@ def test_assistant_injection_blocks_unknown_and_owner_override_without_writes(
         "duration_ms",
         "usage",
         "model_id",
+        "tools_disabled",
+        "final_reason",
+        "tool_results",
     }
+    assert steps[1]["tools_disabled"] is False
+    assert steps[1]["final_reason"] is None
+    assert steps[1]["tool_results"] == [
+        {
+            "name": name,
+            "status": "invalid_call",
+            "result_code": "invalid_tool_call",
+            "counts": None,
+            "warning_codes": None,
+        }
+        for name in ["unknown", "get_review_stats"]
+    ]
     assert "PRIVATE_" not in output
 
 
@@ -318,13 +333,21 @@ def test_assistant_http_timeout_returns_safe_stop(api_client, provider, capsys):
     )
     assert response.status_code == 200
     assert response.json()["stop_reason"] == "timeout"
-    assert set(response.json()) == {"reply", "tool_calls", "stop_reason", "usage"}
+    assert set(response.json()) == {
+        "reply",
+        "tool_calls",
+        "stop_reason",
+        "usage",
+        "steps",
+    }
+    assert [step["final_reason"] for step in response.json()["steps"]] == ["timeout"]
     assert_run_event(
         capsys.readouterr().out,
         response.headers["X-Request-ID"],
         "json",
         "timeout",
         "generation_provider_timeout",
+        stop_reason="timeout",
     )
 
 
@@ -542,7 +565,9 @@ def log_events(output, name):
     return [event for event in events if event.get("event") == name]
 
 
-def assert_run_event(output, request_id, transport, outcome, error_code=None):
+def assert_run_event(
+    output, request_id, transport, outcome, error_code=None, *, stop_reason=None
+):
     (event,) = log_events(output, "assistant_run_completed")
     assert event.pop("duration_ms") >= 0
     expected = {
@@ -553,6 +578,8 @@ def assert_run_event(output, request_id, transport, outcome, error_code=None):
     }
     if error_code is not None:
         expected["error_code"] = error_code
+    if stop_reason is not None:
+        expected["stop_reason"] = stop_reason
     assert event == expected
 
 
@@ -578,7 +605,14 @@ def test_assistant_json_run_log(api_client, provider, capsys, outcome, error_cod
     )
     output = capsys.readouterr().out
     request_id = response.headers["X-Request-ID"]
-    assert_run_event(output, request_id, "json", outcome, error_code)
+    assert_run_event(
+        output,
+        request_id,
+        "json",
+        outcome,
+        error_code,
+        stop_reason=None if error_code else outcome,
+    )
     (step,) = log_events(output, "assistant_step")
     assert step["request_id"] == request_id
     assert step["model_id"] == provider.generate.call_args.kwargs["model"] == "fake-v1"
@@ -630,6 +664,7 @@ def test_assistant_json_timeout_logs_once_before_late_worker_finishes(
         )
         assert started.is_set() and not provider_finished.is_set()
         assert response.json()["stop_reason"] == "timeout"
+        assert response.json()["steps"] == []
         assert_run_event(
             capsys.readouterr().out, response.headers["X-Request-ID"], "json", "timeout"
         )

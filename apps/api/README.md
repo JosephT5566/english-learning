@@ -620,8 +620,15 @@ The endpoint reuses #72's `GENERATION_MODEL`, generation location and generation
 No model is configured by default. Nothing persists conversation or tool output.
 
 The non-streaming response contains `reply`, `tool_calls` with validated arguments, status
-and duration, `stop_reason` of `completed`, `max_steps` or `timeout`, and nullable summed
-`usage`. Invalid arguments are omitted from summaries. Unknown names are shown as `unknown`
+and duration, `stop_reason` of `completed`, `max_steps` or `timeout`, nullable summed
+`usage`, and a `steps` trace. The optional tool fields `result_code`, `counts`, and
+`warning_codes` describe the result. For example, a proposal that needs a deck
+has `status: "ok"` and `result_code: "needs_deck"`.
+
+Each trace entry contains `step`, `tools_disabled`, `status`, `tool_names`, nullable
+`final_reason`, and nullable per-step `usage`. The final reason identifies a terminal
+tool, the step cap, a timeout, an answer handed off for streaming, or a direct text reply.
+Invalid arguments are omitted from summaries. Unknown names are shown as `unknown`
 to avoid reflecting hostile names. Summaries contain no tool-result/card text. The answer
 can discuss the owner's card content. There are exactly three readonly tools:
 `search_cards` for English semantic retrieval, `get_due_cards` for an English/Japanese first
@@ -652,7 +659,13 @@ the response uses a fixed fallback with `max_steps`. Provider timeouts and late 
 the fixed fallback with `timeout`. Other safe #72 provider codes retain
 502/503 classification. No provider retry occurs. Each model step emits one JSON
 `assistant_step` with request ID, step, allowlisted tool names, bounded status, duration and
-tokens, without message text, arguments, reasoning, card data or signatures.
+tokens, without message text, arguments, reasoning, card data or signatures. Each log
+also includes `tools_disabled`, `final_reason`, and `tool_results`. Each tool result
+contains its allowlisted name, status, result code, counts, and warning codes.
+The new fields in the logs and responses contain only allowlisted names, codes,
+counts, and booleans. They exclude queries, terms, deck titles, and raw provider
+finish reasons. `assistant_run_completed` includes `stop_reason` when the JSON
+loop returns a result or a normal SSE `done` frame is sent.
 
 Authentication, request validation and completion of the existing auth transaction precede
 the assistant budget. One absolute deadline then covers initial/repeated consent, pool waits,
@@ -660,7 +673,7 @@ tool SQL and provider waits. A worker exclusively owns a separate session bound 
 authenticated owner. Caller timeout never closes a session used by a worker. A late worker
 checks the shared deadline before subsequent work and closes its own session. On the outer
 watchdog timeout, partial summaries/usage are unavailable and the response has an empty
-`tool_calls` list and null `usage`.
+`tool_calls` list, an empty `steps` list, and null `usage`.
 
 Generation and assistant query embedding run outside database transactions. Each readonly
 tool transaction rebinds the existing RLS identity and rolls back on completion. Due and stats
@@ -690,7 +703,7 @@ stays 30; assistant provider calls cap it to the remaining overall deadline.
 | Event   | Data                                                                       |
 | ------- | -------------------------------------------------------------------------- |
 | `delta` | `text` contains the next fragment of the reply. Append fragments in order. |
-| `done`  | `tool_calls`, `stop_reason`, and nullable `usage`.                         |
+| `done`  | `tool_calls`, `stop_reason`, nullable `usage`, and `steps`.                |
 | `error` | Stable `code`, `message`, and `retryable` fields.                          |
 
 Authentication, validation, consent and model configuration errors are HTTP

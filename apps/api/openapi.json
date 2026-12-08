@@ -26,6 +26,14 @@
             "title": "Reply",
             "type": "string"
           },
+          "steps": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AssistantStepSummary"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
           "stop_reason": {
             "enum": [
               "completed",
@@ -59,6 +67,73 @@
           "stop_reason"
         ],
         "title": "AssistantResponse",
+        "type": "object"
+      },
+      "AssistantStepSummary": {
+        "properties": {
+          "final_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "terminal_tool",
+                  "max_steps",
+                  "timeout",
+                  "answer_pending",
+                  "no_tool_text"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Reason"
+          },
+          "status": {
+            "enum": [
+              "tools_processed",
+              "answer_pending",
+              "completed",
+              "empty_reply",
+              "max_steps",
+              "timeout"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "integer"
+          },
+          "tool_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tool Names",
+            "type": "array"
+          },
+          "tools_disabled": {
+            "title": "Tools Disabled",
+            "type": "boolean"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenerationUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "step",
+          "tools_disabled",
+          "status",
+          "tool_names"
+        ],
+        "title": "AssistantStepSummary",
         "type": "object"
       },
       "AssistantStreamRequest": {
@@ -3496,6 +3571,20 @@
             ],
             "title": "Arguments"
           },
+          "counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts"
+          },
           "duration_ms": {
             "title": "Duration Ms",
             "type": "integer"
@@ -3503,6 +3592,31 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "result_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "needs_deck",
+                  "deck_not_found",
+                  "deck_archived",
+                  "too_many_cards",
+                  "clarification_limit",
+                  "invalid_tool_call",
+                  "too_many_tool_calls",
+                  "tool_unavailable",
+                  "complete",
+                  "partial",
+                  "empty"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Code"
           },
           "status": {
             "enum": [
@@ -3515,6 +3629,21 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "warning_codes": {
+            "anyOf": [
+              {
+                "items": {
+                  "const": "duplicate_term",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning Codes"
           }
         },
         "required": [
@@ -3784,7 +3913,7 @@
                 }
               }
             },
-            "description": "Server-Sent Events. Each data field is JSON. delta: {text: string}. part: {id: string, type: string, payload: object}. Parts are sent only when the request declares parts.v1, always before the terminal event. Clients must ignore unknown part types. done: {tool_calls: ToolCallSummary[], stop_reason: completed | max_steps | timeout, usage: GenerationUsage | null}. error: {code: string, message: string, retryable: boolean}. A connected client receives exactly one terminal done or error event. : ping comment lines may arrive before the first event and must be ignored."
+            "description": "Server-Sent Events. Each data field is JSON. delta: {text: string}. part: {id: string, type: string, payload: object}. Parts are sent only when the request declares parts.v1, always before the terminal event. Clients must ignore unknown part types. done: {tool_calls: ToolCallSummary[], stop_reason: completed | max_steps | timeout, usage: GenerationUsage | null, steps: AssistantStepSummary[]}. error: {code: string, message: string, retryable: boolean}. A connected client receives exactly one terminal done or error event. : ping comment lines may arrive before the first event and must be ignored."
           },
           "401": {
             "description": "Authentication required before streaming"

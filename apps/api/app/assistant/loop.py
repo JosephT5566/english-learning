@@ -6,7 +6,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, get_args
 from uuid import UUID
 
 from pydantic import BaseModel, PrivateAttr
@@ -47,6 +47,33 @@ FINAL_ANSWER_SYSTEM = SYSTEM + (
 FALLBACK = "I could not complete this request within the assistant limits. Please try a narrower question."
 
 
+ResultCode = Literal[
+    "ok",
+    "needs_deck",
+    "deck_not_found",
+    "deck_archived",
+    "too_many_cards",
+    "clarification_limit",
+    "invalid_tool_call",
+    "too_many_tool_calls",
+    "tool_unavailable",
+    "complete",
+    "partial",
+    "empty",
+]
+StepStatus = Literal[
+    "tools_processed",
+    "answer_pending",
+    "completed",
+    "empty_reply",
+    "max_steps",
+    "timeout",
+]
+FinalReason = Literal[
+    "terminal_tool", "max_steps", "timeout", "answer_pending", "no_tool_text"
+]
+
+
 class ToolCallSummary(BaseModel):
     name: str
     arguments: dict | None
@@ -59,6 +86,18 @@ class ToolCallSummary(BaseModel):
         "timeout",
     ]
     duration_ms: int
+    result_code: ResultCode | None = None
+    counts: dict[str, int] | None = None
+    warning_codes: list[Literal["duplicate_term"]] | None = None
+
+
+class AssistantStepSummary(BaseModel):
+    step: int
+    tools_disabled: bool
+    status: StepStatus
+    tool_names: list[str]
+    final_reason: FinalReason | None = None
+    usage: GenerationUsage | None = None
 
 
 class AssistantResponse(BaseModel):
@@ -66,6 +105,7 @@ class AssistantResponse(BaseModel):
     tool_calls: list[ToolCallSummary]
     stop_reason: Literal["completed", "max_steps", "timeout"]
     usage: GenerationUsage | None = None
+    steps: list[AssistantStepSummary] = []
     _terminal_error_code: str | None = PrivateAttr(default=None)
     _parts: list[AssistantPart] = PrivateAttr(default_factory=list)
 
@@ -78,6 +118,76 @@ class PendingAnswer:
     tool_calls: list[ToolCallSummary]
     totals: dict[str, int]
     parts: list[AssistantPart] = field(default_factory=list)
+    steps: list[AssistantStepSummary] = field(default_factory=list)
+    final_reason: FinalReason | None = None
+
+
+def summarize_result(name, output, tool_status):
+    """Extract only public result codes and counts from tool output."""
+    if "error" in output:
+        error = output["error"]
+        if isinstance(error, str) and error in get_args(ResultCode):
+            return {"result_code": error}
+        return {}
+    if tool_status != "ok":
+        return {}
+
+    status = output.get("status")
+    counts = {}
+    warning_codes = None
+    if name == "propose_cards" and status == "needs_deck":
+        code = "needs_deck"
+        decks = output.get("decks")
+        if isinstance(decks, list):
+            counts["deck_option_count"] = len(decks)
+    elif name == "propose_cards" and status == "ok":
+        code = "ok"
+        card_count = output.get("card_count")
+        if type(card_count) is int:
+            counts["card_count"] = card_count
+        warnings = output.get("warnings")
+        if isinstance(warnings, list):
+            counts["warning_count"] = len(warnings)
+            warning_codes = (
+                ["duplicate_term"]
+                if any(
+                    isinstance(warning, dict)
+                    and warning.get("code") == "duplicate_term"
+                    for warning in warnings
+                )
+                else []
+            )
+    elif name == "ask_clarification" and status == "ok":
+        code = "ok"
+    elif name in ("get_due_cards", "search_cards", "get_review_stats"):
+        code = "ok"
+        if name in ("get_due_cards", "search_cards"):
+            items = output.get("items")
+            if isinstance(items, list):
+                counts["item_count"] = len(items)
+        if name == "search_cards":
+            index_status = output.get("index_status")
+            code = (
+                index_status
+                if index_status in ("complete", "partial", "empty")
+                else None
+            )
+            count_keys = ("eligible_count", "indexed_count")
+        elif name == "get_review_stats":
+            count_keys = ("total_count", "due_count")
+        else:
+            count_keys = ()
+        for key in count_keys:
+            value = output.get(key)
+            if type(value) is int:
+                counts[key] = value
+    else:
+        return {}
+    return {
+        "result_code": code,
+        "counts": counts or None,
+        "warning_codes": warning_codes,
+    }
 
 
 def add_usage(totals, usage):
@@ -128,7 +238,19 @@ def bounded_call(action, remaining_seconds):
         executor.shutdown(wait=False, cancel_futures=True)
 
 
-def emit_step(request_id, step, names, status, started, usage, model_id):
+def emit_step(
+    request_id,
+    step,
+    names,
+    status,
+    started,
+    usage,
+    model_id,
+    *,
+    tools_disabled,
+    final_reason,
+    tool_results,
+):
     emit_operational_event(
         {
             "event": "assistant_step",
@@ -139,11 +261,21 @@ def emit_step(request_id, step, names, status, started, usage, model_id):
             "duration_ms": max(0, round((time.monotonic() - started) * 1000)),
             "usage": usage.model_dump() if usage else None,
             "model_id": model_id,
+            "tools_disabled": tools_disabled,
+            "final_reason": final_reason,
+            "tool_results": [
+                summary.model_dump(
+                    include={"name", "status", "result_code", "counts", "warning_codes"}
+                )
+                for summary in tool_results
+            ],
         }
     )
 
 
-def emit_run_completed(request_id, transport, started, outcome, error_code):
+def emit_run_completed(
+    request_id, transport, started, outcome, error_code, *, stop_reason=None
+):
     event = {
         "event": "assistant_run_completed",
         "request_id": request_id,
@@ -153,6 +285,8 @@ def emit_run_completed(request_id, transport, started, outcome, error_code):
     }
     if error_code is not None:
         event["error_code"] = error_code
+    if stop_reason is not None:
+        event["stop_reason"] = stop_reason
     emit_operational_event(event)
 
 
@@ -222,12 +356,13 @@ def run_assistant(
                 }
             )
     summaries = []
+    steps = []
     parts = []
     totals = {}
     stop_reason = "max_steps"
     terminal_error_code = None
     reply = FALLBACK
-    answer_next = False
+    answer_next: FinalReason | None = None
     call_counts = Counter()
     provider_options = {"cancelled": cancelled} if cancelled is not None else {}
     for step in range(1, settings.assistant_max_steps + 1):
@@ -237,7 +372,9 @@ def run_assistant(
         started = time.monotonic()
         names, status, step_usage = [], "error", None
         model_id = None
-        final = answer_next or step == settings.assistant_max_steps
+        first_summary = len(summaries)
+        final = answer_next is not None or step == settings.assistant_max_steps
+        final_reason = answer_next or ("max_steps" if final else None)
         handed_off = False
         try:
             check_budget(deadline, cancelled)
@@ -256,7 +393,16 @@ def run_assistant(
             )
             if prepare_final and final:
                 handed_off = True
-                return PendingAnswer(req, step, started, summaries, totals, parts)
+                return PendingAnswer(
+                    req,
+                    step,
+                    started,
+                    summaries,
+                    totals,
+                    parts,
+                    steps=steps,
+                    final_reason=final_reason,
+                )
 
             model_id = settings.generation_model
             result = bounded_call(
@@ -296,11 +442,13 @@ def run_assistant(
             ]
             if not calls:
                 if prepare_final:
-                    answer_next = True
+                    answer_next = "answer_pending"
                     status = "answer_pending"
                     continue
                 if result.text.strip():
                     reply, stop_reason, status = result.text, "completed", "completed"
+                    if not final:
+                        final_reason = "no_tool_text"
                 else:
                     status = "empty_reply"
                 break
@@ -364,7 +512,7 @@ def run_assistant(
                                 "ok",
                                 "needs_deck",
                             }:
-                                answer_next = True
+                                answer_next = "terminal_tool"
                             if (
                                 c["name"] == "propose_cards"
                                 and output.get("status") == "ok"
@@ -399,6 +547,7 @@ def run_assistant(
                         duration_ms=max(
                             0, round((time.monotonic() - tool_started) * 1000)
                         ),
+                        **summarize_result(c["name"], output, tool_status),
                     )
                 )
                 function_response = {"name": c["name"], "response": dict(output)}
@@ -431,8 +580,30 @@ def run_assistant(
             raise
         finally:
             if not handed_off:
+                if status == "timeout":
+                    final_reason = "timeout"
+                if status in get_args(StepStatus):
+                    steps.append(
+                        AssistantStepSummary(
+                            step=step,
+                            tools_disabled=final,
+                            status=status,
+                            tool_names=names,
+                            final_reason=final_reason,
+                            usage=step_usage,
+                        )
+                    )
                 emit_step(
-                    request_id, step, names, status, started, step_usage, model_id
+                    request_id,
+                    step,
+                    names,
+                    status,
+                    started,
+                    step_usage,
+                    model_id,
+                    tools_disabled=final,
+                    final_reason=final_reason,
+                    tool_results=summaries[first_summary:],
                 )
     fallback_questions = [
         question_text(part["payload"])
@@ -445,6 +616,7 @@ def run_assistant(
         reply=reply,
         tool_calls=summaries,
         stop_reason=stop_reason,
+        steps=steps,
         usage=GenerationUsage(**totals) if totals else None,
     )
     response._terminal_error_code = terminal_error_code
