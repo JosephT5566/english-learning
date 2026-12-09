@@ -284,9 +284,16 @@ access token issued by `POST /v1/auth/session`. The endpoint applies the same
 authentication and account allowlist rules as the REST API.
 
 The SDK expects an explicit port in localhost `Host` headers. Its default
-DNS-rebinding protection rejects non-local hosts with HTTP 421 and disallowed
-`Origin` headers with HTTP 403. The endpoint serves stateless JSON responses
-for the assistant's read-only tools. Semantic search still requires GenAI consent.
+DNS-rebinding checks run after authentication, which can return HTTP 401 or 403.
+For authenticated requests, the SDK returns HTTP 421 for a non-local `Host`
+and HTTP 403 for a disallowed `Origin`. Based on the SDK code, a deployed
+hostname such as Cloud Run is expected to receive 421 if it reaches the SDK.
+That behavior still needs deployment verification.
+
+The endpoint serves stateless JSON responses for the assistant's read-only tools.
+Semantic search still requires GenAI consent. The current CORS policy lacks the
+headers needed by browser MCP clients. Legacy handshake-era clients use the SDK's
+stateless fallback, which the tests do not exercise.
 
 ## Authenticated product APIs
 

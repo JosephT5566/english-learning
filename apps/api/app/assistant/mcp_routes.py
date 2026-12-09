@@ -1,5 +1,6 @@
 """Authenticated HTTP transport for the read-only MCP server."""
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -12,6 +13,15 @@ from app.auth import CurrentUserDependency
 from app.database import bind_owner
 
 router = APIRouter()
+
+# The SDK includes raw request headers in these warnings.
+logging.getLogger("mcp.server.transport_security").addFilter(
+    lambda record: (
+        not record.getMessage().startswith(
+            ("Invalid Host header:", "Invalid Origin header:")
+        )
+    )
+)
 
 
 @contextmanager
