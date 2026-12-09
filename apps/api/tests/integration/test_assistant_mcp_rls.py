@@ -63,7 +63,7 @@ def owner_id(engine, subject):
 
 def owner_tools(client, owner, embedding, *, executor_factory=None):
     @contextmanager
-    def open_tools():
+    def open_tools(_context):
         with client.app.state.database_session_factory() as session:
             bind_owner(session, owner)
             assert session.execute(text("SELECT current_user")).scalar_one() == (
@@ -95,7 +95,7 @@ def call_tools(server, calls):
 
 
 def direct_call(open_tools, name, arguments, settings):
-    with open_tools() as execute:
+    with open_tools(None) as execute:
         return execute(
             name,
             validate_call(name, arguments, settings),
@@ -233,9 +233,9 @@ def test_failed_readonly_transaction_is_released(build_server, seeded_database):
     )
 
     @contextmanager
-    def open_tools():
+    def open_tools(_context):
         try:
-            with open_owner_tools() as execute:
+            with open_owner_tools(_context) as execute:
                 yield execute
         except OperationalError:
             # The factory's transaction assertion ran before the session closed.

@@ -276,6 +276,18 @@ before start and permits one pre-open 401 refresh/retry; expiry mid-stream does 
 See the [auth sequence/threat model](../../doc/architecture.md#app-session-authentication-and-threat-model-45-2026-11-17)
 and [strict release/rollback runbook](../../doc/training/issues/issue-26/runbook.md#promotion-and-frontend-cutover).
 
+## Read-only MCP endpoint
+
+Use `http://localhost:8000/mcp` with a Streamable HTTP client. Send
+`Authorization: Bearer <app access token>` on every request. Use the `ela_`
+access token issued by `POST /v1/auth/session`. The endpoint applies the same
+authentication and account allowlist rules as the REST API.
+
+The SDK expects an explicit port in localhost `Host` headers. Its default
+DNS-rebinding protection rejects non-local hosts with HTTP 421 and disallowed
+`Origin` headers with HTTP 403. The endpoint serves stateless JSON responses
+for the assistant's read-only tools. Semantic search still requires GenAI consent.
+
 ## Authenticated product APIs
 
 Product endpoints require `Authorization: Bearer <app access token>`. The backend derives
