@@ -853,6 +853,8 @@ ranking. `reads.get_due_cards` retains pagination and filter behavior. Statistic
 `reads.DUE_CONDITION` rather than duplicating due rules. Tools use a common request-time
 snapshot, explicit owner predicates and transaction-local RLS binding.
 
+`app/assistant/mcp_server.py` exposes the registry's read tier to in-process MCP clients through caller-bound session tools. PR 2 adds the HTTP mount.
+
 `app/assistant/propose.py` resolves an explicitly requested owned deck, rejecting
 archived decks without exposing foreign rows. With no deck id it selects a deck
 only when exactly one active owned deck exists; otherwise it returns `needs_deck`

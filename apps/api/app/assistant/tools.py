@@ -153,6 +153,10 @@ def model_visible_tools() -> dict[str, ToolSpec]:
     return {spec.name: spec for spec in REGISTRY if spec.tier in MODEL_VISIBLE_TIERS}
 
 
+def read_tools() -> dict[str, ToolSpec]:
+    return {spec.name: spec for spec in REGISTRY if spec.tier == "read"}
+
+
 TOOL_SCHEMAS = [spec.schema for spec in model_visible_tools().values()]
 ARGUMENT_MODELS = {
     name: spec.args_model for name, spec in model_visible_tools().items()
