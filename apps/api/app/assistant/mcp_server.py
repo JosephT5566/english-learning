@@ -35,13 +35,14 @@ def tool_result(output: dict) -> types.CallToolResult:
 
 
 def build_mcp_server(
-    open_tools: Callable[[], AbstractContextManager[SessionTools]], settings: Settings
+    open_tools: Callable[[ServerRequestContext], AbstractContextManager[SessionTools]],
+    settings: Settings,
 ) -> Server:
     """Build an in-process MCP server with caller-supplied owner binding.
 
     The trusted factory must create and close its own owner-bound session per call
-    inside the worker thread. PR 2 will resolve the verified identity from the
-    request before dispatch.
+    inside the worker thread. HTTP callers resolve the verified identity from
+    the request context.
     """
 
     async def list_tools(
@@ -61,7 +62,7 @@ def build_mcp_server(
         )
 
     async def call_tool(
-        _context: ServerRequestContext, params: types.CallToolRequestParams
+        context: ServerRequestContext, params: types.CallToolRequestParams
     ) -> types.CallToolResult:
         try:
             name = params.name
@@ -75,7 +76,7 @@ def build_mcp_server(
             deadline = time.monotonic() + settings.assistant_timeout_seconds
 
             def execute() -> dict:
-                with open_tools() as session_tools:
+                with open_tools(context) as session_tools:
                     return session_tools(name, arguments, deadline)
 
             try:

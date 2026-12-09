@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 from mcp import Client, MCPError, types
+from mcp.server.context import ServerRequestContext
 from sqlalchemy.exc import OperationalError
 
 from app.assistant import tools
@@ -34,7 +35,7 @@ def fake_tools():
     execute = Mock(owner_id=42, return_value={"items": [{"term": "harbor"}]})
 
     @contextmanager
-    def open_tools():
+    def open_tools(_context):
         yield execute
 
     return Mock(side_effect=open_tools), execute
@@ -147,7 +148,10 @@ def test_search_passes_query_as_data_with_factory_owner_and_preserves_json(
         "search_cards",
         {"query": QUERY, "target_language": "en"},
     )
-    open_tools.assert_called_once_with()
+    open_tools.assert_called_once()
+    (context,) = open_tools.call_args.args
+    assert isinstance(context, ServerRequestContext)
+    open_tools.assert_called_once_with(context)
     execute.assert_called_once()
     name, arguments, deadline = execute.call_args.args
     assert name == "search_cards"
@@ -224,7 +228,7 @@ def test_unexpected_exceptions_return_public_tool_error(
     )
 
     @contextmanager
-    def failing_factory():
+    def failing_factory(_context):
         if source == "factory_entry":
             raise error
         yield execute

@@ -1380,3 +1380,15 @@ The in-process MCP server uses the assistant registry's read tier and runs
 owner-bound session tools in a worker thread. It maps tool deadlines to
 `tool_unavailable`. Unexpected tool errors also return `tool_unavailable`.
 The server has no HTTP mount until PR 2.
+
+## 2026-12-09: Reuse app access tokens for local MCP HTTP (#150 PR 2)
+
+The maintainer accepted reusing `ela_` app access tokens without an audience
+claim for the local `/mcp` endpoint. The endpoint and REST API share the same
+backend and validate the token in that process. The backend does not forward
+the token to any downstream service.
+
+The MCP SDK retains its default localhost Host and Origin rules. Requests from
+authenticated clients with non-local Host headers receive HTTP 421 until a
+layer 2 allowlist is approved. A disallowed Origin receives HTTP 403 when the
+Host passes validation.
