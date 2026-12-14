@@ -22,6 +22,7 @@ from tests.integration.test_auth_and_authorization import (
 )
 from tests.integration.test_learning_cards import insert_deck
 from tests.integration.test_rate_limit_http import (
+    assert_mcp_limited,
     assert_rest_limited,
     assistant_call,
     install_limiter,
@@ -289,6 +290,23 @@ def test_cache_hit_consumes_search_budget(
     ]
 
 
+def test_mcp_cache_hits_consume_shared_search_budget(
+    api_client, indexed_owner, query_embedding
+):
+    headers, _ = indexed_owner
+    assert api_client.app.state.query_embedding_cache.enabled
+    install_limiter(api_client, search_rate_limit_per_user=3)
+    first = search(api_client, headers)
+
+    for _ in range(2):
+        result = mcp_search(api_client, headers, ARGS)
+        assert result["isError"] is False
+        assert terms(result["structuredContent"]) == terms(first)
+
+    assert_mcp_limited(mcp_search(api_client, headers, ARGS))
+    query_embedding.assert_called_once()
+
+
 def test_consent_denial_does_not_touch_existing_entry(
     api_client, indexed_owner, query_embedding, migrated_database_engine, monkeypatch
 ):
@@ -336,6 +354,15 @@ def test_cache_events_and_logs_exclude_private_data(
         first = search(api_client, headers, args)
         assert "PRIVATE_CARD" in terms(first)
         assert search(api_client, headers, args) == first
+        for stream in (False, True):
+            outputs, summaries = assistant_call(
+                api_client, headers, [("search_cards", args)], stream=stream
+            )
+            assert terms(outputs[0]) == terms(first)
+            assert summaries[0]["status"] == "ok"
+        mcp = mcp_search(api_client, headers, args)
+        assert mcp["isError"] is False
+        assert terms(mcp["structuredContent"]) == terms(first)
     logs = capsys.readouterr()
     query_hash = hashlib.sha256(QUERY.encode()).hexdigest()
     for output in (logs.out, logs.err, caplog.text):
@@ -351,10 +378,16 @@ def test_cache_events_and_logs_exclude_private_data(
     assert embedding_events(logs.out) == [
         {
             "event": "search_embedding",
-            "entry": "rest_semantic_search",
+            "entry": entry,
             "tool": "search_cards",
             "embedding_cache": status,
         }
-        for status in ("miss", "hit")
+        for entry, status in [
+            ("rest_semantic_search", "miss"),
+            ("rest_semantic_search", "hit"),
+            ("assistant_tool", "hit"),
+            ("assistant_tool", "hit"),
+            ("mcp_tool", "hit"),
+        ]
     ]
     query_embedding.assert_called_once()

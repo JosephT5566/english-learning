@@ -1414,8 +1414,9 @@ model version, dimensions, and retrieval task type. The cache stores
 validated vectors as tuples to preserve precision and returns a list copy.
 
 The default capacity is 1,000 entries across all owners. Zero disables the
-cache. Entries expire 24 hours after the write by default, and a hit updates
-only LRU recency. Hits still count against the search budget and run
+cache. Entries expire 24 hours after the write by default. Expired entries are
+reclaimed on the next lookup or write by any owner. A hit updates only LRU
+recency. Hits still count against the search budget and run
 owner-scoped ranking. Restart or scale-to-zero clears the cache. With
 `max-instances > 1`, each instance keeps its own entries.
 

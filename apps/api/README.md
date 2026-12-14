@@ -321,9 +321,10 @@ With `max-instances > 1`, each instance applies its own limits.
 ## Query embedding cache
 
 REST, assistant, and MCP share an in-memory cache of query embeddings keyed
-by owner and normalized query hash. The cache evicts the least recently used
-entry at capacity. Hits update recency and the TTL runs from the write. Hits
-still spend a search token and run owner-scoped database ranking. Consent
+by owner and normalized query hash. Expired entries are reclaimed on the next
+lookup or write by any owner. At capacity the cache evicts the least recently
+used entry. Hits update recency and the TTL runs from the write. Hits still
+spend a search token and run owner-scoped database ranking. Consent
 withdrawal purges the caller's entries. Each instance has its own cache, which
 clears on restart or scale-to-zero.
 

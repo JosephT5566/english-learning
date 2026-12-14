@@ -60,6 +60,37 @@ def test_ttl_expires_at_write_deadline_even_after_a_hit(make_cache):
     assert cache.get(1, QUERY) is None
 
 
+def test_get_reclaims_expired_entries_for_other_owners(make_cache):
+    now = [10.0]
+    cache = make_cache(query_embedding_cache_ttl_seconds=3, clock=lambda: now[0])
+    cache.put(1, QUERY, VECTOR)
+    now[0] = 13.0
+
+    assert cache.get(2, QUERY) is None
+    assert len(cache._entries) == 0
+
+
+def test_put_reclaims_expired_entry_before_evicting_live_lru(make_cache):
+    now = [10.0]
+    cache = make_cache(
+        query_embedding_cache_max_entries=2,
+        query_embedding_cache_ttl_seconds=3,
+        clock=lambda: now[0],
+    )
+    cache.put(1, QUERY, VECTOR)
+    now[0] = 11.0
+    cache.put(2, QUERY, VECTOR)
+    assert cache.get(1, QUERY) == VECTOR
+    now[0] = 13.0
+
+    cache.put(3, QUERY, VECTOR)
+
+    assert len(cache._entries) == 2
+    assert cache.get(2, QUERY) == VECTOR
+    assert cache.get(3, QUERY) == VECTOR
+    assert cache.get(1, QUERY) is None
+
+
 def test_key_isolates_owners_and_keeps_normalized_queries_distinct(make_cache):
     cache = make_cache()
     cache.put(1, QUERY, VECTOR)
@@ -93,6 +124,7 @@ def test_key_includes_model_dimensions_and_task_type(
 def test_zero_capacity_disables_storage(make_cache):
     cache = make_cache(query_embedding_cache_max_entries=0)
     cache.put(1, QUERY, VECTOR)
+    assert len(cache._entries) == 0
     assert cache.get(1, QUERY) is None
 
 
