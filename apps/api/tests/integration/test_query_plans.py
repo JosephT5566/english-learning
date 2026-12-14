@@ -572,6 +572,7 @@ def test_semantic_queries_keep_owner_indexes_under_rls(migrated_database_engine)
             ),
             embedding_provider=provider,
             rate_limiter=None,
+            query_embedding_cache=None,
         )
     )
     with factory() as session:

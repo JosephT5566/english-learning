@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -79,7 +79,7 @@ def grant_consent(
 
 @router.delete("", response_model=GenAIConsentResponse)
 def withdraw_consent(
-    user: CurrentUserDependency, session: SessionDependency
+    request: Request, user: CurrentUserDependency, session: SessionDependency
 ) -> GenAIConsentResponse:
     """Clear consent and all owned embeddings and review dialogues in the same request transaction."""
     session.execute(
@@ -94,4 +94,6 @@ def withdraw_consent(
         text("DELETE FROM review_dialogue_cache WHERE owner_id = :owner_id"),
         {"owner_id": user.id},
     )
+    # An in-flight embedding can repopulate the cache after this purge.
+    request.app.state.query_embedding_cache.purge_owner(user.id)
     return GenAIConsentResponse(genai_consent_at=None)

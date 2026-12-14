@@ -50,6 +50,7 @@ def open_http_tools(
             state.settings,
             state.embedding_provider,
             rate_limiter=limiter,
+            query_embedding_cache=state.query_embedding_cache,
             entry="mcp_tool",
         )
 

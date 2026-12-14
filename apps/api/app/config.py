@@ -205,6 +205,8 @@ class Settings(BaseSettings):
     search_rate_limit_window_seconds: Annotated[int, Field(ge=1, le=86400)] = 60
     mcp_tool_rate_limit_per_user: Annotated[int, Field(ge=0, le=10000)] = 60
     mcp_tool_rate_limit_window_seconds: Annotated[int, Field(ge=1, le=86400)] = 60
+    query_embedding_cache_ttl_seconds: Annotated[int, Field(ge=1, le=604800)] = 86400
+    query_embedding_cache_max_entries: Annotated[int, Field(ge=0, le=100000)] = 1000
     cors_allowed_origins: Annotated[tuple[str, ...], Field(min_length=1)] = (
         DEFAULT_CORS_ALLOWED_ORIGINS
     )

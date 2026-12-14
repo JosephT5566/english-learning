@@ -57,6 +57,7 @@ def configure_fakes(monkeypatch):
         "MCP_TOOL_RATE_LIMIT_WINDOW_SECONDS",
     ):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("QUERY_EMBEDDING_CACHE_MAX_ENTRIES", "0")
     monkeypatch.setenv("GOOGLE_ALLOWED_EMAILS", "")
     monkeypatch.setenv("VERTEX_PROJECT_ID", "synthetic-project")
     monkeypatch.setenv("GENERATION_MODEL", "fake-v1")

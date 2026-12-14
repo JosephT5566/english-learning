@@ -259,6 +259,7 @@ def test_stream_capability_validation_before_streaming(monkeypatch, capabilities
     app.state.generation_provider = Mock()
     app.state.embedding_provider = Mock()
     app.state.rate_limiter = RateLimiter(app.state.settings)
+    app.state.query_embedding_cache = None
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=1)
     app.dependency_overrides[database_session] = lambda: Mock()
     monkeypatch.setattr(routes, "bind_owner", lambda *args: None)

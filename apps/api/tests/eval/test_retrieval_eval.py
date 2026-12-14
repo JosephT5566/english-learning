@@ -79,6 +79,7 @@ def retrieve_rankings(engine, labels: dict, vectors: dict) -> dict:
             ),
             embedding_provider=FrozenQueryProvider(vectors["queries"]),
             rate_limiter=None,
+            query_embedding_cache=None,
         )
     )
     request = Request({"type": "http", "app": app})

@@ -69,6 +69,8 @@ file beside `pyproject.toml`. The table below and `.env.example` list supported 
 | `SEARCH_RATE_LIMIT_WINDOW_SECONDS`   | `60`                            | Seconds to refill the search bucket from empty, integer 1-86400                                                                     |
 | `MCP_TOOL_RATE_LIMIT_PER_USER`       | `60`                            | MCP read bucket capacity, integer 0-10000. Zero disables the budget.                                                                |
 | `MCP_TOOL_RATE_LIMIT_WINDOW_SECONDS` | `60`                            | Seconds to refill the MCP read bucket from empty, integer 1-86400                                                                   |
+| `QUERY_EMBEDDING_CACHE_TTL_SECONDS`  | `86400`                         | Seconds from each write until expiration, integer 1-604800                                                                          |
+| `QUERY_EMBEDDING_CACHE_MAX_ENTRIES`  | `1000`                          | Total entries per process across all owners, integer 0-100000. Zero disables the cache.                                             |
 | `CORS_ALLOWED_ORIGINS`               | Local Vite origins              | JSON array of exact browser origins allowed to call the API                                                                         |
 
 Production must explicitly override `DATABASE_URL`, `GOOGLE_OAUTH_CLIENT_ID`, and
@@ -315,6 +317,15 @@ summary. The assistant HTTP response uses its usual status.
 
 The API stores buckets in memory. They reset on restart or scale-to-zero.
 With `max-instances > 1`, each instance applies its own limits.
+
+## Query embedding cache
+
+REST, assistant, and MCP share an in-memory cache of query embeddings keyed
+by owner and normalized query hash. The cache evicts the least recently used
+entry at capacity. Hits update recency and the TTL runs from the write. Hits
+still spend a search token and run owner-scoped database ranking. Consent
+withdrawal purges the caller's entries. Each instance has its own cache, which
+clears on restart or scale-to-zero.
 
 ## Authenticated product APIs
 

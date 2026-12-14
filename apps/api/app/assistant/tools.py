@@ -23,6 +23,7 @@ from app.assistant.clarification import (
 )
 from app.assistant.propose import PROPOSE_SCHEMA, ProposeArguments, propose_cards
 from app.config import Settings
+from app.embedding_cache import QueryEmbeddingCache
 from app.genai_consent import require_genai_consent
 from app.generation import GenerationFailure
 from app.rate_limit import RateLimiter
@@ -269,6 +270,7 @@ class SessionTools:
         messages=(),
         executors: Mapping[str, ToolExecutor] | None = None,
         rate_limiter: RateLimiter | None = None,
+        query_embedding_cache: QueryEmbeddingCache | None = None,
         entry: str = "assistant_tool",
     ):
         self.session = session
@@ -276,6 +278,7 @@ class SessionTools:
         self.settings = settings
         self.embedding_provider = embedding_provider
         self.rate_limiter = rate_limiter
+        self.query_embedding_cache = query_embedding_cache
         self.entry = entry
         self.cancelled = cancelled
         self.messages = messages
@@ -384,6 +387,7 @@ class SessionTools:
             release_transaction=True,
             before_ranking=lambda: self.readonly_query(deadline),
             rate_limiter=self.rate_limiter,
+            query_embedding_cache=self.query_embedding_cache,
             entry=self.entry,
         )
         return result.model_dump(mode="json")

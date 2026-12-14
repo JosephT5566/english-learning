@@ -19,6 +19,8 @@ from app.database import database_transaction
 from app.genai_consent import has_genai_consent
 from app.semantic_text import DIMENSIONS, MODEL_VERSION, canonical_text, content_hash
 
+QUERY_TASK_TYPE = "RETRIEVAL_QUERY"
+
 CARD_SELECT = """
 SELECT c.id, c.owner_id, c.semantic_content_hash, c.archived_at,
        d.archived_at AS deck_archived_at, d.target_language AS language,
@@ -109,7 +111,7 @@ class VertexEmbeddingProvider:
     ) -> list[float]:
         return self._embedding(
             content,
-            task_type="RETRIEVAL_QUERY",
+            task_type=QUERY_TASK_TYPE,
             project=project,
             location=location,
             deadline=deadline,
