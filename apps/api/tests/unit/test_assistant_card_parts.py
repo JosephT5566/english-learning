@@ -13,6 +13,7 @@ from app.assistant.loop import AssistantResponse, run_assistant
 from app.assistant.sse import AssistantSSE, stream_events
 from app.config import Settings
 from app.generation import GenerationFailure, parse_vertex_response
+from app.rate_limit import RateLimiter
 
 ITEM = {"id": "card", "deck_id": "deck", "term": "harbor", "meaning": "port"}
 
@@ -257,6 +258,7 @@ def test_stream_capability_validation_before_streaming(monkeypatch, capabilities
     app.state.database_session_factory = MagicMock()
     app.state.generation_provider = Mock()
     app.state.embedding_provider = Mock()
+    app.state.rate_limiter = RateLimiter(app.state.settings)
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=1)
     app.dependency_overrides[database_session] = lambda: Mock()
     monkeypatch.setattr(routes, "bind_owner", lambda *args: None)
