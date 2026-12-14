@@ -78,6 +78,7 @@ def retrieve_rankings(engine, labels: dict, vectors: dict) -> dict:
                 vertex_project_id="offline-synthetic", vertex_location="us-central1"
             ),
             embedding_provider=FrozenQueryProvider(vectors["queries"]),
+            rate_limiter=None,
         )
     )
     request = Request({"type": "http", "app": app})

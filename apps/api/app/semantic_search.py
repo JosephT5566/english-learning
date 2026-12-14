@@ -16,6 +16,8 @@ from app.database import database_session
 from app.embeddings import EmbeddingFailure
 from app.errors import ApiError
 from app.genai_consent import require_genai_consent
+from app.rate_limit import SEARCH, RateLimiter
+from app.request_context import emit_operational_event
 from app.semantic_text import MODEL_VERSION
 
 router = APIRouter(prefix="/v1/cards")
@@ -93,6 +95,7 @@ def semantic_search(
         user.id,
         request.app.state.settings,
         request.app.state.embedding_provider,
+        rate_limiter=request.app.state.rate_limiter,
     )
 
 
@@ -105,6 +108,8 @@ def search_cards(
     *,
     release_transaction=False,
     before_ranking=None,
+    rate_limiter: RateLimiter | None = None,
+    entry: str = "rest_semantic_search",
 ):
     """Shared owner-scoped search; assistant may release before external embedding."""
     if payload.deck_id is not None:
@@ -187,6 +192,25 @@ def search_cards(
                 eligible_count=eligible_count,
                 indexed_count=0,
             )
+
+        if rate_limiter is not None:
+            retry_after = rate_limiter.check(owner_id, SEARCH)
+            if retry_after is not None:
+                emit_operational_event(
+                    {
+                        "event": "rate_limited",
+                        "entry": entry,
+                        "tool": "search_cards",
+                        "budget": SEARCH,
+                    }
+                )
+                raise ApiError(
+                    status_code=429,
+                    code="rate_limited",
+                    message="Too many requests were received.",
+                    retryable=True,
+                    headers={"Retry-After": str(retry_after)},
+                )
 
         if release_transaction:
             # Assistant-only: no transaction spans embedding latency. Identity is

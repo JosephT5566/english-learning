@@ -10,14 +10,18 @@ from mcp.server.lowlevel import Server
 
 from app.assistant.tools import (
     AssistantDeadlineExceeded,
-    SessionTools,
     read_tools,
     validate_call,
 )
 from app.config import Settings
 from app.errors import ApiError
 
-PUBLIC_ERROR_CODES = {"invalid_tool_call", "tool_unavailable", "genai_consent_required"}
+PUBLIC_ERROR_CODES = {
+    "invalid_tool_call",
+    "tool_unavailable",
+    "genai_consent_required",
+    "rate_limited",
+}
 
 
 def tool_result(output: dict) -> types.CallToolResult:
@@ -35,7 +39,10 @@ def tool_result(output: dict) -> types.CallToolResult:
 
 
 def build_mcp_server(
-    open_tools: Callable[[ServerRequestContext], AbstractContextManager[SessionTools]],
+    open_tools: Callable[
+        [ServerRequestContext],
+        AbstractContextManager[Callable[[str, dict, float], dict]],
+    ],
     settings: Settings,
 ) -> Server:
     """Build an in-process MCP server with caller-supplied owner binding.
@@ -83,7 +90,7 @@ def build_mcp_server(
                 output = await to_thread.run_sync(execute)
             except ApiError as error:
                 code = "tool_unavailable"
-                if error.code == "genai_consent_required":
+                if error.code in {"genai_consent_required", "rate_limited"}:
                     code = error.code
                 output = {"error": code}
             except AssistantDeadlineExceeded:

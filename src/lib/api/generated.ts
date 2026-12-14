@@ -1448,7 +1448,7 @@ export interface components {
             /** Name */
             name: string;
             /** Result Code */
-            result_code?: ("deck_not_found" | "deck_archived" | "too_many_cards" | "clarification_limit" | "invalid_tool_call" | "too_many_tool_calls" | "tool_unavailable" | "ok" | "needs_deck" | "complete" | "partial" | "empty") | null;
+            result_code?: ("rate_limited" | "deck_not_found" | "deck_archived" | "too_many_cards" | "clarification_limit" | "invalid_tool_call" | "too_many_tool_calls" | "tool_unavailable" | "ok" | "needs_deck" | "complete" | "partial" | "empty") | null;
             /**
              * Status
              * @enum {string}

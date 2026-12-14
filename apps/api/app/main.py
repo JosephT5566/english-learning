@@ -26,6 +26,7 @@ from app.genai_consent import router as genai_consent_router
 from app.generation import VertexGenerationProvider
 from app.guest_export import router as guest_export_router
 from app.health import router as health_router
+from app.rate_limit import RateLimiter
 from app.reads import router as reads_router
 from app.request_context import RequestContextMiddleware
 from app.review_dialogue_routes import router as review_dialogue_router
@@ -56,6 +57,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         app.state.embedding_provider = embedding_provider
         # Expose application-scoped resources to request handlers.
         app.state.settings = settings
+        app.state.rate_limiter = RateLimiter(settings)
         app.state.guest_export_permit = threading.BoundedSemaphore(1)
         app.state.database_engine = database_engine
         app.state.database_session_factory = database_session_factory

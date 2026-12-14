@@ -46,26 +46,30 @@ before new application instances receive traffic.
 ## Configuration
 
 Local development works with safe disposable defaults. To override them, create an optional `.env`
-file beside `pyproject.toml`; use `.env.example` as the field reference.
+file beside `pyproject.toml`. The table below and `.env.example` list supported settings.
 
-| Variable                            | Default                         | Constraint                                                                                                                          |
-| ----------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `APP_ENV`                           | `local`                         | `local`, `test`, or `production`                                                                                                    |
-| `LOG_LEVEL`                         | `INFO`                          | `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`                                                                                  |
-| `DATABASE_URL`                      | Local disposable PostgreSQL URL | Must use the `postgresql+psycopg` driver; production also requires verified TLS or required TLS channel binding                     |
-| `DATABASE_CONNECT_TIMEOUT_SECONDS`  | `2`                             | Integer from 1 through 10                                                                                                           |
-| `GOOGLE_OAUTH_CLIENT_ID`            | Local placeholder               | Google web OAuth client ID accepted only by the human exchange verifier                                                             |
-| `GOOGLE_ALLOWED_EMAILS`             | Empty locally                   | Comma-separated verified Google email allowlist; checked at exchange, refresh and each human access request; required in production |
-| `AUTH_ACCESS_TTL_SECONDS`           | `900`                           | Integer 60-3600 seconds; memory-only app access lifetime                                                                            |
-| `AUTH_REFRESH_IDLE_TTL_SECONDS`     | `604800`                        | Integer 300-2592000 seconds; sliding idle deadline capped by absolute expiry                                                        |
-| `AUTH_REFRESH_ABSOLUTE_TTL_SECONDS` | `2592000`                       | Integer 300-7776000 seconds; fixed session deadline, never extended by rotation                                                     |
-| `AUTH_REFRESH_REUSE_GRACE_SECONDS`  | `10`                            | Integer 0-60 seconds; rotated-token reuse within grace returns 409 without changes                                                  |
-| `RELEASE_SMOKE_AUDIENCE`            | Unset                           | HTTPS audience distinct from `GOOGLE_OAUTH_CLIENT_ID` and `GUEST_EXPORT_AUDIENCE`; configure all three smoke settings together      |
-| `RELEASE_SMOKE_SUBJECT`             | Unset                           | Exact numeric Google service-account subject; 1-255 digits                                                                          |
-| `RELEASE_SMOKE_EMAIL`               | Unset                           | Exact `.iam.gserviceaccount.com` email of the dedicated smoke account                                                               |
-| `VERTEX_PROJECT_ID`                 | Unset                           | Google Cloud project that enables provider-backed embeddings and semantic search when configured                                    |
-| `VERTEX_LOCATION`                   | `us-central1`                   | Vertex AI region used for embedding requests                                                                                        |
-| `CORS_ALLOWED_ORIGINS`              | Local Vite origins              | JSON array of exact browser origins allowed to call the API                                                                         |
+| Variable                             | Default                         | Constraint                                                                                                                          |
+| ------------------------------------ | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_ENV`                            | `local`                         | `local`, `test`, or `production`                                                                                                    |
+| `LOG_LEVEL`                          | `INFO`                          | `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`                                                                                  |
+| `DATABASE_URL`                       | Local disposable PostgreSQL URL | Must use the `postgresql+psycopg` driver; production also requires verified TLS or required TLS channel binding                     |
+| `DATABASE_CONNECT_TIMEOUT_SECONDS`   | `2`                             | Integer from 1 through 10                                                                                                           |
+| `GOOGLE_OAUTH_CLIENT_ID`             | Local placeholder               | Google web OAuth client ID accepted only by the human exchange verifier                                                             |
+| `GOOGLE_ALLOWED_EMAILS`              | Empty locally                   | Comma-separated verified Google email allowlist; checked at exchange, refresh and each human access request; required in production |
+| `AUTH_ACCESS_TTL_SECONDS`            | `900`                           | Integer 60-3600 seconds; memory-only app access lifetime                                                                            |
+| `AUTH_REFRESH_IDLE_TTL_SECONDS`      | `604800`                        | Integer 300-2592000 seconds; sliding idle deadline capped by absolute expiry                                                        |
+| `AUTH_REFRESH_ABSOLUTE_TTL_SECONDS`  | `2592000`                       | Integer 300-7776000 seconds; fixed session deadline, never extended by rotation                                                     |
+| `AUTH_REFRESH_REUSE_GRACE_SECONDS`   | `10`                            | Integer 0-60 seconds; rotated-token reuse within grace returns 409 without changes                                                  |
+| `RELEASE_SMOKE_AUDIENCE`             | Unset                           | HTTPS audience distinct from `GOOGLE_OAUTH_CLIENT_ID` and `GUEST_EXPORT_AUDIENCE`; configure all three smoke settings together      |
+| `RELEASE_SMOKE_SUBJECT`              | Unset                           | Exact numeric Google service-account subject; 1-255 digits                                                                          |
+| `RELEASE_SMOKE_EMAIL`                | Unset                           | Exact `.iam.gserviceaccount.com` email of the dedicated smoke account                                                               |
+| `VERTEX_PROJECT_ID`                  | Unset                           | Google Cloud project that enables provider-backed embeddings and semantic search when configured                                    |
+| `VERTEX_LOCATION`                    | `us-central1`                   | Vertex AI region used for embedding requests                                                                                        |
+| `SEARCH_RATE_LIMIT_PER_USER`         | `30`                            | Search bucket capacity, integer 0-10000. Zero disables the budget.                                                                  |
+| `SEARCH_RATE_LIMIT_WINDOW_SECONDS`   | `60`                            | Seconds to refill the search bucket from empty, integer 1-86400                                                                     |
+| `MCP_TOOL_RATE_LIMIT_PER_USER`       | `60`                            | MCP read bucket capacity, integer 0-10000. Zero disables the budget.                                                                |
+| `MCP_TOOL_RATE_LIMIT_WINDOW_SECONDS` | `60`                            | Seconds to refill the MCP read bucket from empty, integer 1-86400                                                                   |
+| `CORS_ALLOWED_ORIGINS`               | Local Vite origins              | JSON array of exact browser origins allowed to call the API                                                                         |
 
 Production must explicitly override `DATABASE_URL`, `GOOGLE_OAUTH_CLIENT_ID`, and
 `GOOGLE_ALLOWED_EMAILS`; their local defaults
@@ -294,6 +298,23 @@ The endpoint serves stateless JSON responses for the assistant's read-only tools
 Semantic search still requires GenAI consent. The current CORS policy lacks the
 headers needed by browser MCP clients. Legacy handshake-era clients use the SDK's
 stateless fallback, which the tests do not exercise.
+
+## Per-owner rate limits
+
+REST semantic search, assistant `search_cards` (JSON and SSE), and MCP
+`search_cards` share a 30-token bucket per owner. Searches spend a token after
+consent, deck, and index coverage checks. The MCP tools `get_due_cards` and
+`get_review_stats` share a separate 60-token bucket per owner. Both buckets
+start full and refill continuously over 60 seconds by default.
+
+REST semantic search returns HTTP 429 with `rate_limited`, `retryable: true`,
+and a `Retry-After` header in whole seconds. MCP reports `isError: true` and
+`{"error": "rate_limited"}` in its HTTP 200 tool result. The assistant sends
+the same error object to the model and records `rate_limited` in the tool
+summary. The assistant HTTP response uses its usual status.
+
+The API stores buckets in memory. They reset on restart or scale-to-zero.
+With `max-instances > 1`, each instance applies its own limits.
 
 ## Authenticated product APIs
 

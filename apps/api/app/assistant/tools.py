@@ -25,6 +25,7 @@ from app.assistant.propose import PROPOSE_SCHEMA, ProposeArguments, propose_card
 from app.config import Settings
 from app.genai_consent import require_genai_consent
 from app.generation import GenerationFailure
+from app.rate_limit import RateLimiter
 from app.reads import DUE_CONDITION, get_due_cards
 from app.semantic_search import SemanticSearchRequest, search_cards
 
@@ -267,11 +268,15 @@ class SessionTools:
         cancelled=None,
         messages=(),
         executors: Mapping[str, ToolExecutor] | None = None,
+        rate_limiter: RateLimiter | None = None,
+        entry: str = "assistant_tool",
     ):
         self.session = session
         self.owner_id = owner_id
         self.settings = settings
         self.embedding_provider = embedding_provider
+        self.rate_limiter = rate_limiter
+        self.entry = entry
         self.cancelled = cancelled
         self.messages = messages
         self.as_of = datetime.now(UTC)
@@ -378,5 +383,7 @@ class SessionTools:
             BoundedEmbedding(),
             release_transaction=True,
             before_ranking=lambda: self.readonly_query(deadline),
+            rate_limiter=self.rate_limiter,
+            entry=self.entry,
         )
         return result.model_dump(mode="json")

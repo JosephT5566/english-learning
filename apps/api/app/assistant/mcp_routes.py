@@ -1,7 +1,7 @@
 """Authenticated HTTP transport for the read-only MCP server."""
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from fastapi import APIRouter, Request, Response
@@ -11,6 +11,9 @@ from starlette.types import Receive, Scope, Send
 from app.assistant.tools import SessionTools
 from app.auth import CurrentUserDependency
 from app.database import bind_owner
+from app.errors import ApiError
+from app.rate_limit import MCP_READ_TOOLS
+from app.request_context import emit_operational_event
 
 router = APIRouter()
 
@@ -25,7 +28,9 @@ logging.getLogger("mcp.server.transport_security").addFilter(
 
 
 @contextmanager
-def open_http_tools(context: ServerRequestContext) -> Iterator[SessionTools]:
+def open_http_tools(
+    context: ServerRequestContext,
+) -> Iterator[Callable[[str, dict, float], dict]]:
     request = context.request
     owner_id = (
         getattr(request.state, "mcp_owner_id", None)
@@ -38,7 +43,39 @@ def open_http_tools(context: ServerRequestContext) -> Iterator[SessionTools]:
     state = request.app.state
     with state.database_session_factory() as session:
         bind_owner(session, owner_id)
-        yield SessionTools(session, owner_id, state.settings, state.embedding_provider)
+        limiter = state.rate_limiter
+        tools = SessionTools(
+            session,
+            owner_id,
+            state.settings,
+            state.embedding_provider,
+            rate_limiter=limiter,
+            entry="mcp_tool",
+        )
+
+        def execute(name: str, arguments: dict, deadline: float) -> dict:
+            if (
+                name in {"get_due_cards", "get_review_stats"}
+                and limiter.check(owner_id, MCP_READ_TOOLS) is not None
+            ):
+                emit_operational_event(
+                    {
+                        "event": "rate_limited",
+                        "request_id": str(request.state.request_id),
+                        "entry": "mcp_tool",
+                        "tool": name,
+                        "budget": MCP_READ_TOOLS,
+                    }
+                )
+                raise ApiError(
+                    status_code=429,
+                    code="rate_limited",
+                    message="Too many requests were received.",
+                    retryable=True,
+                )
+            return tools(name, arguments, deadline)
+
+        yield execute
 
 
 class MCPResponse(Response):
