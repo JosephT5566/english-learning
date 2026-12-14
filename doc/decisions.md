@@ -1392,3 +1392,16 @@ The MCP SDK retains its default localhost Host and Origin rules. Requests from
 authenticated clients with non-local Host headers receive HTTP 421 until a
 layer 2 allowlist is approved. A disallowed Origin receives HTTP 403 when the
 Host passes validation.
+
+## 2026-12-14: Limit search and MCP read calls per owner (#155 PR A)
+
+Use in-memory token buckets because this limit controls short bursts and the
+API runs one Uvicorn process per instance. Each owner gets 30 search tokens
+shared across REST, assistant, and MCP, plus 60 tokens shared by the two
+non-search HTTP MCP tools. Both budgets refill continuously over 60 seconds by
+default. A capacity of zero disables the corresponding budget. Buckets reset
+on restart or scale-to-zero. With `max-instances > 1`, each instance applies
+its own limits.
+
+REST returns HTTP 429 with `Retry-After`. MCP returns an HTTP 200 tool error.
+The assistant reports `rate_limited` in its tool output and summary.

@@ -214,6 +214,7 @@ def assistant_messages(
     factory = request.app.state.database_session_factory
     provider = request.app.state.generation_provider
     embedding_provider = request.app.state.embedding_provider
+    rate_limiter = request.app.state.rate_limiter
     request_id = str(request.state.request_id)
     session.commit()
     deadline = time.monotonic() + settings.assistant_timeout_seconds
@@ -250,6 +251,7 @@ def assistant_messages(
                     settings,
                     embedding_provider,
                     messages=messages,
+                    rate_limiter=rate_limiter,
                 ),
                 request_id=request_id,
                 before_generate=consent_then_release,
@@ -349,6 +351,7 @@ def assistant_stream(
     factory = state.database_session_factory
     provider = state.generation_provider
     embedding_provider = state.embedding_provider
+    rate_limiter = state.rate_limiter
     request_id = str(request.state.request_id)
     session.commit()
     deadline = time.monotonic() + settings.assistant_timeout_seconds
@@ -390,6 +393,7 @@ def assistant_stream(
                     embedding_provider,
                     cancelled=cancelled,
                     messages=messages,
+                    rate_limiter=rate_limiter,
                 ),
                 request_id=request_id,
                 before_generate=consent_then_release,

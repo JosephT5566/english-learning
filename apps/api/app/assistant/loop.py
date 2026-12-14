@@ -48,6 +48,7 @@ FALLBACK = "I could not complete this request within the assistant limits. Pleas
 
 
 ErrorResultCode = Literal[
+    "rate_limited",
     "deck_not_found",
     "deck_archived",
     "too_many_cards",
@@ -536,10 +537,13 @@ def run_assistant(
                         except ApiError as error:
                             if prepare_final and error.code == "genai_consent_required":
                                 raise
-                            tool_status, output = (
-                                "tool_unavailable",
-                                {"error": "tool_unavailable"},
+                            tool_status = "tool_unavailable"
+                            code = (
+                                error.code
+                                if error.code == "rate_limited"
+                                else tool_status
                             )
+                            output = {"error": code}
                 check_budget(deadline, cancelled)
                 summaries.append(
                     ToolCallSummary(

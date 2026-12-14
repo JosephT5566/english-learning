@@ -201,6 +201,10 @@ class Settings(BaseSettings):
     assistant_max_history_card_refs: Annotated[int, Field(ge=0, le=200)] = 40
     assistant_max_tool_calls: Annotated[int, Field(ge=1, le=10)] = 3
     assistant_tool_limit: Annotated[int, Field(ge=1, le=20)] = 10
+    search_rate_limit_per_user: Annotated[int, Field(ge=0, le=10000)] = 30
+    search_rate_limit_window_seconds: Annotated[int, Field(ge=1, le=86400)] = 60
+    mcp_tool_rate_limit_per_user: Annotated[int, Field(ge=0, le=10000)] = 60
+    mcp_tool_rate_limit_window_seconds: Annotated[int, Field(ge=1, le=86400)] = 60
     cors_allowed_origins: Annotated[tuple[str, ...], Field(min_length=1)] = (
         DEFAULT_CORS_ALLOWED_ORIGINS
     )

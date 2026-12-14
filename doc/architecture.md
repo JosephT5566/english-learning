@@ -855,6 +855,8 @@ snapshot, explicit owner predicates and transaction-local RLS binding.
 
 `app/assistant/mcp_server.py` exposes the registry's read tier to in-process MCP clients and to the FastAPI `/mcp` route. FastAPI authenticates each HTTP request through `current_user` and attaches the verified owner ID to request state before delegating to the SDK. Each tool call opens a fresh owner-bound session for PostgreSQL row-level security. The FastAPI lifespan runs the stateless, JSON-response transport and stops its session manager before disposing of the database engine. The route is outside the public REST OpenAPI schema.
 
+The FastAPI lifespan creates one in-memory token bucket limiter. REST, assistant, and HTTP MCP searches share the authenticated owner's `search` budget at `semantic_search.search_cards`, after consent and coverage checks and before the embedding call. HTTP MCP checks the separate `mcp_read_tools` budget for validated `get_due_cards` and `get_review_stats` calls. REST returns 429 with `Retry-After`. MCP and the assistant expose `rate_limited` in tool results, and the assistant includes it in its public summary enum. Buckets reset on restart or scale-to-zero. With `max-instances > 1`, each instance applies its own limits.
+
 `app/assistant/propose.py` resolves an explicitly requested owned deck, rejecting
 archived decks without exposing foreign rows. With no deck id it selects a deck
 only when exactly one active owned deck exists; otherwise it returns `needs_deck`

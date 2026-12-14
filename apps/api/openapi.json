@@ -3596,6 +3596,7 @@
             "anyOf": [
               {
                 "enum": [
+                  "rate_limited",
                   "deck_not_found",
                   "deck_archived",
                   "too_many_cards",
