@@ -12,7 +12,10 @@ MCP_READ_TOOLS = "mcp_read_tools"
 
 
 class RateLimiter:
-    """Keep up to two buckets per authenticated owner in the small allowlist."""
+    """Retain up to two buckets per verified owner for the process lifetime.
+
+    The small login allowlist (GOOGLE_ALLOWED_EMAILS) bounds the number of owners.
+    """
 
     def __init__(
         self, settings: Settings, *, clock: Callable[[], float] = time.monotonic

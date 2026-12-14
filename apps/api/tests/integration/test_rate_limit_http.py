@@ -13,6 +13,7 @@ from sqlalchemy import text
 from app import main
 from app.config import Settings
 from app.generation import GenerationResult
+from app.rate_limit import MCP_READ_TOOLS, SEARCH, RateLimiter
 from app.semantic_text import DIMENSIONS
 from tests.integration.auth_helpers import access_headers
 from tests.integration.test_assistant_http_boundaries import BODY, PATH, tool_result
@@ -75,14 +76,31 @@ def indexed_owner(api_client, migrated_database_engine):
 
 
 def install_limiter(client, **overrides):
-    from app.rate_limit import RateLimiter
-
     state = client.app.state
     assert isinstance(state.rate_limiter, RateLimiter)
     settings = state.settings.model_copy(update=overrides)
     now = [0.0]
     state.rate_limiter = RateLimiter(settings, clock=lambda: now[0])
     return now
+
+
+def freeze_lifespan_limiter(client, monkeypatch):
+    state = client.app.state
+    limiter = state.rate_limiter
+    assert isinstance(limiter, RateLimiter)
+    settings = state.settings
+    assert limiter._budgets == {
+        SEARCH: (
+            settings.search_rate_limit_per_user,
+            settings.search_rate_limit_window_seconds,
+        ),
+        MCP_READ_TOOLS: (
+            settings.mcp_tool_rate_limit_per_user,
+            settings.mcp_tool_rate_limit_window_seconds,
+        ),
+    }
+    monkeypatch.setattr(limiter, "_clock", lambda: 0.0)
+    return limiter
 
 
 def rest_search(client, headers, args=SEARCH_ARGS):
@@ -148,8 +166,10 @@ def assistant_call(client, headers, calls, *, stream=False):
     return outputs, summaries
 
 
-def test_rest_default_search_capacity_and_retry_after(api_client, indexed_owner):
-    install_limiter(api_client)
+def test_rest_default_search_capacity_and_retry_after(
+    api_client, indexed_owner, monkeypatch
+):
+    freeze_lifespan_limiter(api_client, monkeypatch)
     query_embedding = api_client.app.state.embedding_provider.query_embedding
 
     for _ in range(30):
@@ -170,12 +190,19 @@ def test_rest_search_budget_is_shared_with_mcp(api_client, indexed_owner):
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
-def test_rest_search_budget_is_shared_with_assistant(api_client, indexed_owner, stream):
+def test_rest_search_budget_is_shared_with_assistant(
+    api_client, indexed_owner, stream, monkeypatch
+):
+    limiter = freeze_lifespan_limiter(api_client, monkeypatch)
+    monkeypatch.setitem(limiter._budgets, SEARCH, (2, 60))
     outputs, summaries = assistant_call(
         api_client, indexed_owner, [("search_cards", SEARCH_ARGS)], stream=stream
     )
     assert outputs[0]["items"]
     assert summaries[0]["status"] == "ok"
+    assert rest_search(api_client, indexed_owner).status_code == 200
+    assert_rest_limited(rest_search(api_client, indexed_owner), 30)
+    assert api_client.app.state.embedding_provider.query_embedding.call_count == 2
     api_client.app.state.embedding_provider.query_embedding.reset_mock()
 
     install_limiter(api_client, search_rate_limit_per_user=1)
@@ -187,6 +214,8 @@ def test_rest_search_budget_is_shared_with_assistant(api_client, indexed_owner, 
     assert outputs == [LIMITED]
     (summary,) = summaries
     assert summary["name"] == "search_cards"
+    # The summary uses the existing failure status and a specific result code.
+    assert summary["status"] == "tool_unavailable"
     assert summary["result_code"] == "rate_limited"
     api_client.app.state.embedding_provider.query_embedding.assert_called_once()
 
@@ -222,9 +251,9 @@ def test_search_isolates_owners_and_recovers_after_refill(
 
 
 def test_mcp_reads_share_default_capacity_and_budgets_are_independent(
-    api_client, indexed_owner
+    api_client, indexed_owner, monkeypatch
 ):
-    install_limiter(api_client, search_rate_limit_per_user=1)
+    limiter = freeze_lifespan_limiter(api_client, monkeypatch)
     headers = indexed_owner
     for attempt in range(60):
         name = READ_TOOLS[attempt % len(READ_TOOLS)]
@@ -234,6 +263,7 @@ def test_mcp_reads_share_default_capacity_and_budgets_are_independent(
     tools = rpc_result(rpc(api_client, "tools/list", headers))["tools"]
     assert {tool["name"] for tool in tools} == {*READ_TOOLS, "search_cards"}
 
+    monkeypatch.setitem(limiter._budgets, SEARCH, (1, 60))
     assert mcp_search(api_client, headers)["isError"] is False
     assert_mcp_limited(mcp_search(api_client, headers))
 
@@ -250,6 +280,8 @@ def test_assistant_reads_are_exempt_from_exhausted_mcp_budget(
 ):
     install_limiter(api_client, mcp_tool_rate_limit_per_user=1)
     headers = indexed_owner
+    tools = rpc_result(rpc(api_client, "tools/list", headers))["tools"]
+    assert {tool["name"] for tool in tools} == {*READ_TOOLS, "search_cards"}
     assert call_tool(api_client, headers, READ_TOOLS[0], READ_ARGS)["isError"] is False
     assert_mcp_limited(call_tool(api_client, headers, READ_TOOLS[1], READ_ARGS))
 
@@ -300,13 +332,6 @@ def test_consent_and_early_empty_search_preserve_capacity(
     headers = indexed_owner
     query_embedding = api_client.app.state.embedding_provider.query_embedding
     assert api_client.delete("/v1/me/genai-consent", headers=headers).status_code == 200
-    denied = rest_search(api_client, headers)
-    assert denied.status_code == 403
-    assert denied.json()["error"]["code"] == "genai_consent_required"
-    denied_tool = mcp_search(api_client, headers)
-    assert denied_tool["isError"] is True
-    assert denied_tool["structuredContent"] == {"error": "genai_consent_required"}
-
     assert api_client.put("/v1/me/genai-consent", headers=headers).status_code == 200
     empty = rest_search(api_client, headers)
     assert empty.status_code == 200
@@ -317,6 +342,25 @@ def test_consent_and_early_empty_search_preserve_capacity(
     engine = migrated_database_engine
     owner = owner_id(engine, "fixture-google-subject")
     add_indexed_card(engine, owner, FIXTURE_DECK_ID, "Refreshed card", VECTOR)
+    # Keep the ready embedding while removing consent so coverage cannot mask a debit.
+    with engine.begin() as connection:
+        connection.execute(
+            text("UPDATE users SET genai_consent_at = NULL WHERE id = :id"),
+            {"id": owner},
+        )
+    denied = rest_search(api_client, headers)
+    assert denied.status_code == 403
+    assert denied.json()["error"]["code"] == "genai_consent_required"
+    denied_tool = mcp_search(api_client, headers)
+    assert denied_tool["isError"] is True
+    assert denied_tool["structuredContent"] == {"error": "genai_consent_required"}
+
+    denied_assistant = api_client.post(PATH, headers=headers, json=BODY)
+    assert denied_assistant.status_code == 403
+    assert denied_assistant.json()["error"]["code"] == "genai_consent_required"
+    query_embedding.assert_not_called()
+
+    assert api_client.put("/v1/me/genai-consent", headers=headers).status_code == 200
     assert rest_search(api_client, headers).status_code == 200
     assert_rest_limited(rest_search(api_client, headers), 60)
     query_embedding.assert_called_once()
@@ -366,42 +410,58 @@ def test_limited_requests_keep_private_data_out_of_logs(
 
     capsys.readouterr()
     caplog.clear()
+    captured = []
+
+    def assert_events(*expected):
+        logs = capsys.readouterr()
+        captured.extend(logs)
+        assert rate_limit_events(logs.out) == list(expected)
+
+    search_event = {"event": "rate_limited", "tool": "search_cards", "budget": SEARCH}
     with caplog.at_level(logging.DEBUG):
         allowed = mcp_search(api_client, headers, args)
         assert allowed["isError"] is False
         assert allowed["structuredContent"]["items"][0]["term"] == "PRIVATE_CARD"
-        assert_mcp_limited(mcp_search(api_client, headers, args))
-        assert_rest_limited(rest_search(api_client, headers, args), 60)
-        outputs, _ = assistant_call(api_client, headers, [("search_cards", args)])
-        assert outputs == [LIMITED]
+        assert_events()
         assert (
             call_tool(api_client, headers, READ_TOOLS[0], READ_ARGS)["isError"] is False
         )
-        assert_mcp_limited(call_tool(api_client, headers, READ_TOOLS[1], READ_ARGS))
+        assert_events()
 
-    captured = capsys.readouterr()
+        assert_mcp_limited(mcp_search(api_client, headers, args))
+        assert_events({**search_event, "entry": "mcp_tool"})
+        assert_rest_limited(rest_search(api_client, headers, args), 60)
+        assert_events({**search_event, "entry": "rest_semantic_search"})
+        for stream in (False, True):
+            outputs, _ = assistant_call(
+                api_client, headers, [("search_cards", args)], stream=stream
+            )
+            assert outputs == [LIMITED]
+            assert_events({**search_event, "entry": "assistant_tool"})
+        denied_read = rpc(
+            api_client, "tools/call", headers, name=READ_TOOLS[1], arguments=READ_ARGS
+        )
+        assert_mcp_limited(rpc_result(denied_read))
+        assert_events(
+            {
+                "event": "rate_limited",
+                "entry": "mcp_tool",
+                "tool": READ_TOOLS[1],
+                "budget": MCP_READ_TOOLS,
+                "request_id": denied_read.headers["X-Request-ID"],
+            }
+        )
+
     token = headers["Authorization"].removeprefix("Bearer ")
     query_hash = hashlib.sha256(QUERY.encode()).hexdigest()
-    for output in (captured.out, captured.err, caplog.text):
+    for output in (*captured, caplog.text):
         for private in (token, "PRIVATE_QUERY", "PRIVATE_CARD", str(owner), query_hash):
             assert private not in output
 
-    limited_events = []
-    for line in captured.out.splitlines():
-        if line.startswith("{"):
-            event = json.loads(line)
-            if event.get("event") == "rate_limited":
-                limited_events.append(event)
-    assert len(limited_events) <= 4
-    for event in limited_events:
-        assert event.keys() <= {"event", "request_id", "entry", "budget"}
-        assert event["budget"] in {"search", "mcp_read_tools"}
-        if "entry" in event:
-            assert event["entry"] in {
-                "rest_semantic_search",
-                "assistant_tool",
-                "mcp_tool",
-            }
+
+def rate_limit_events(output):
+    events = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+    return [event for event in events if event.get("event") == "rate_limited"]
 
 
 def test_openapi_includes_rate_limited_in_assistant_result_codes():

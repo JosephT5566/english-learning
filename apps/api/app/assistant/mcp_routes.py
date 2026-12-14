@@ -50,6 +50,7 @@ def open_http_tools(
             state.settings,
             state.embedding_provider,
             rate_limiter=limiter,
+            entry="mcp_tool",
         )
 
         def execute(name: str, arguments: dict, deadline: float) -> dict:
@@ -62,6 +63,7 @@ def open_http_tools(
                         "event": "rate_limited",
                         "request_id": str(request.state.request_id),
                         "entry": "mcp_tool",
+                        "tool": name,
                         "budget": MCP_READ_TOOLS,
                     }
                 )

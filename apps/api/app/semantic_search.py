@@ -109,6 +109,7 @@ def search_cards(
     release_transaction=False,
     before_ranking=None,
     rate_limiter: RateLimiter | None = None,
+    entry: str = "rest_semantic_search",
 ):
     """Shared owner-scoped search; assistant may release before external embedding."""
     if payload.deck_id is not None:
@@ -195,7 +196,14 @@ def search_cards(
         if rate_limiter is not None:
             retry_after = rate_limiter.check(owner_id, SEARCH)
             if retry_after is not None:
-                emit_operational_event({"event": "rate_limited", "budget": SEARCH})
+                emit_operational_event(
+                    {
+                        "event": "rate_limited",
+                        "entry": entry,
+                        "tool": "search_cards",
+                        "budget": SEARCH,
+                    }
+                )
                 raise ApiError(
                     status_code=429,
                     code="rate_limited",

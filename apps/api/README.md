@@ -46,7 +46,7 @@ before new application instances receive traffic.
 ## Configuration
 
 Local development works with safe disposable defaults. To override them, create an optional `.env`
-file beside `pyproject.toml`; use `.env.example` as the field reference.
+file beside `pyproject.toml`. The table below and `.env.example` list supported settings.
 
 | Variable                             | Default                         | Constraint                                                                                                                          |
 | ------------------------------------ | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |

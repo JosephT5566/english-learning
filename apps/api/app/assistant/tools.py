@@ -269,12 +269,14 @@ class SessionTools:
         messages=(),
         executors: Mapping[str, ToolExecutor] | None = None,
         rate_limiter: RateLimiter | None = None,
+        entry: str = "assistant_tool",
     ):
         self.session = session
         self.owner_id = owner_id
         self.settings = settings
         self.embedding_provider = embedding_provider
         self.rate_limiter = rate_limiter
+        self.entry = entry
         self.cancelled = cancelled
         self.messages = messages
         self.as_of = datetime.now(UTC)
@@ -382,5 +384,6 @@ class SessionTools:
             release_transaction=True,
             before_ranking=lambda: self.readonly_query(deadline),
             rate_limiter=self.rate_limiter,
+            entry=self.entry,
         )
         return result.model_dump(mode="json")
