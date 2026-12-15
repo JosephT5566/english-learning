@@ -19,6 +19,7 @@ from app.database import (
     create_database_session_factory,
     dispose_database_engine,
 )
+from app.embedding_cache import QueryEmbeddingCache
 from app.embeddings import VertexEmbeddingProvider
 from app.errors import register_error_handlers
 from app.extraction import router as extraction_router
@@ -58,6 +59,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # Expose application-scoped resources to request handlers.
         app.state.settings = settings
         app.state.rate_limiter = RateLimiter(settings)
+        app.state.query_embedding_cache = QueryEmbeddingCache(settings)
         app.state.guest_export_permit = threading.BoundedSemaphore(1)
         app.state.database_engine = database_engine
         app.state.database_session_factory = database_session_factory

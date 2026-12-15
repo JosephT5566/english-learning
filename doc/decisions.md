@@ -1405,3 +1405,22 @@ its own limits.
 
 REST returns HTTP 429 with `Retry-After`. MCP returns an HTTP 200 tool error.
 The assistant reports `rate_limited` in its tool output and summary.
+
+## 2026-12-14: Cache query embeddings per owner (#155 PR B)
+
+REST, assistant JSON and SSE, and HTTP MCP share a process-local LRU cache.
+The key includes the owner, SHA-256 of the NFC-normalized and trimmed query,
+model version, dimensions, and retrieval task type. The cache stores
+validated vectors as tuples to preserve precision and returns a list copy.
+
+The default capacity is 1,000 entries across all owners. Zero disables the
+cache. Entries expire 24 hours after the write by default. Expired entries are
+reclaimed on the next lookup or write by any owner. A hit updates only LRU
+recency. Hits still count against the search budget and run
+owner-scoped ranking. Restart or scale-to-zero clears the cache. With
+`max-instances > 1`, each instance keeps its own entries.
+
+Consent gates every lookup and write. Withdrawal purges that owner's entries.
+An in-flight embedding may write after the purge, but later searches require
+renewed consent and the entry still expires by TTL. Enabled cache lookups emit
+a `search_embedding` event with the entry point, tool name, and hit or miss.

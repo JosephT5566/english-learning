@@ -857,6 +857,12 @@ snapshot, explicit owner predicates and transaction-local RLS binding.
 
 The FastAPI lifespan creates one in-memory token bucket limiter. REST, assistant, and HTTP MCP searches share the authenticated owner's `search` budget at `semantic_search.search_cards`, after consent and coverage checks and before the embedding call. HTTP MCP checks the separate `mcp_read_tools` budget for validated `get_due_cards` and `get_review_stats` calls. REST returns 429 with `Retry-After`. MCP and the assistant expose `rate_limited` in tool results, and the assistant includes it in its public summary enum. Buckets reset on restart or scale-to-zero. With `max-instances > 1`, each instance applies its own limits.
 
+The lifespan also creates one bounded query embedding cache, shared by REST,
+assistant JSON and SSE, and HTTP MCP. After consent and the rate-limit check,
+`search_cards` looks up the embedding by owner, normalized query hash, model
+version, dimensions, and task type. Every hit still ranks current owned cards
+in PostgreSQL. Consent withdrawal purges the caller's entries.
+
 `app/assistant/propose.py` resolves an explicitly requested owned deck, rejecting
 archived decks without exposing foreign rows. With no deck id it selects a deck
 only when exactly one active owned deck exists; otherwise it returns `needs_deck`

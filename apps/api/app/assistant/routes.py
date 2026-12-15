@@ -215,6 +215,7 @@ def assistant_messages(
     provider = request.app.state.generation_provider
     embedding_provider = request.app.state.embedding_provider
     rate_limiter = request.app.state.rate_limiter
+    query_embedding_cache = request.app.state.query_embedding_cache
     request_id = str(request.state.request_id)
     session.commit()
     deadline = time.monotonic() + settings.assistant_timeout_seconds
@@ -252,6 +253,7 @@ def assistant_messages(
                     embedding_provider,
                     messages=messages,
                     rate_limiter=rate_limiter,
+                    query_embedding_cache=query_embedding_cache,
                 ),
                 request_id=request_id,
                 before_generate=consent_then_release,
@@ -352,6 +354,7 @@ def assistant_stream(
     provider = state.generation_provider
     embedding_provider = state.embedding_provider
     rate_limiter = state.rate_limiter
+    query_embedding_cache = state.query_embedding_cache
     request_id = str(request.state.request_id)
     session.commit()
     deadline = time.monotonic() + settings.assistant_timeout_seconds
@@ -394,6 +397,7 @@ def assistant_stream(
                     cancelled=cancelled,
                     messages=messages,
                     rate_limiter=rate_limiter,
+                    query_embedding_cache=query_embedding_cache,
                 ),
                 request_id=request_id,
                 before_generate=consent_then_release,

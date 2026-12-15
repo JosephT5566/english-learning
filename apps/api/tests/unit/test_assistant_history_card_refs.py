@@ -63,6 +63,7 @@ def harness(monkeypatch):
     app.state.generation_provider = provider
     app.state.embedding_provider = Mock()
     app.state.rate_limiter = RateLimiter(app.state.settings)
+    app.state.query_embedding_cache = None
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=7)
     app.dependency_overrides[database_session] = lambda: Mock()
     monkeypatch.setattr(routes, "bind_owner", Mock())

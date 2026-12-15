@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import CurrentUserDependency
 from app.database import database_session
+from app.embedding_cache import QueryEmbeddingCache
 from app.embeddings import EmbeddingFailure
 from app.errors import ApiError
 from app.genai_consent import require_genai_consent
@@ -96,6 +97,7 @@ def semantic_search(
         request.app.state.settings,
         request.app.state.embedding_provider,
         rate_limiter=request.app.state.rate_limiter,
+        query_embedding_cache=request.app.state.query_embedding_cache,
     )
 
 
@@ -109,6 +111,7 @@ def search_cards(
     release_transaction=False,
     before_ranking=None,
     rate_limiter: RateLimiter | None = None,
+    query_embedding_cache: QueryEmbeddingCache | None = None,
     entry: str = "rest_semantic_search",
 ):
     """Shared owner-scoped search; assistant may release before external embedding."""
@@ -217,11 +220,29 @@ def search_cards(
             # reapplied by after_begin for the ranking query below. Existing HTTP
             # semantic-search behavior keeps its original transaction boundary.
             session.commit()
-        query_vector = provider.query_embedding(
-            payload.query,
-            project=settings.vertex_project_id,
-            location=settings.vertex_location,
-        )
+        cache = query_embedding_cache
+        if cache is not None and not cache.enabled:
+            cache = None
+
+        query_vector = None
+        if cache is not None:
+            query_vector = cache.get(owner_id, payload.query)
+            emit_operational_event(
+                {
+                    "event": "search_embedding",
+                    "entry": entry,
+                    "tool": "search_cards",
+                    "embedding_cache": "miss" if query_vector is None else "hit",
+                }
+            )
+        if query_vector is None:
+            query_vector = provider.query_embedding(
+                payload.query,
+                project=settings.vertex_project_id,
+                location=settings.vertex_location,
+            )
+            if cache is not None:
+                cache.put(owner_id, payload.query, query_vector)
         if before_ranking is not None:
             before_ranking()
         parameters.update(vector=json.dumps(query_vector), limit=payload.limit)
