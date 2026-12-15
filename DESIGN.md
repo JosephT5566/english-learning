@@ -265,9 +265,15 @@ when WebGL or the animation is unavailable.
 Owned contextual fronts use labelled A/B dialogue bubbles or left-aligned sentences,
 with bold targets and muted AI attribution. When a generated or cached scene has
 credit, show it below the scene and on a separate line under the dated AI attribution
-in the front status row. The planned #143 warning uses that row on failed or
-quota-limited cards, where credit is absent. The back puts the English term above
-the Chinese meaning and groups the saved details there.
+in the front status row. The back puts the English term above the Chinese meaning
+and groups the saved details there.
+
+While a scene loads, the front status row shows “Preparing a new scene…”. If
+generation fails or the daily quota runs out, the row shows only a Warning Amber
+icon with a 44px touch target. Tap it or press Enter or Space to learn why the
+card shows the saved example or term. Activate it again, press Escape, or tap
+outside to close the popover. The reason comes from the batch `code`. In a mixed
+batch, `dialogue_quota_exceeded` masks `generation_failed`.
 
 ## Do's and Don'ts
 

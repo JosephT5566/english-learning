@@ -13,7 +13,9 @@
     submitReviews,
   } from "$lib/api/client";
   import type {
+    DialogueResponse,
     DueCard,
+    DueReviewPage,
     ReviewContext,
     ReviewResult,
     ReviewSubmissionItem,
@@ -51,6 +53,7 @@
   let cards = $state<DueCard[]>([]);
   let stack: ReturnType<typeof SwipeCards> | undefined = $state();
   let contexts = $state<Record<string, ReviewContext>>({});
+  let contextReasons = $state<Record<string, NonNullable<DialogueResponse["code"]>>>({});
   let loadingIds = $state<string[]>([]);
   let contextState = $derived.by(() => {
     const states: Record<string, "loading" | "ready"> = {};
@@ -115,6 +118,7 @@
     requestId = undefined;
     cards = [];
     contexts = {};
+    contextReasons = {};
     loadingIds = [];
     consentRequired = false;
     granting = false;
@@ -127,7 +131,17 @@
       if (!isCurrent(currentOperation)) return;
       cards = page.items;
       const dialogues = page.dialogues;
-      applyContexts(dialogues?.items ?? []);
+      if (dialogues) {
+        applyContexts(dialogues);
+        // Quota can clear deferred IDs without adding fallback items.
+        if (dialogues.code === "dialogue_quota_exceeded") {
+          for (const { id } of cards) {
+            if (!contexts[id] && !dialogues.deferred_card_ids.includes(id)) {
+              contextReasons[id] = dialogues.code;
+            }
+          }
+        }
+      }
       cards = cards
         .map((card) => ({ card, ready: Boolean(contexts[card.id]), order: Math.random() }))
         .sort((a, b) => Number(b.ready) - Number(a.ready) || a.order - b.order)
@@ -152,15 +166,23 @@
     }
   }
 
-  function applyContexts(items: ReviewContext[]) {
+  function applyContexts({ items, code }: NonNullable<DueReviewPage["dialogues"]> | DialogueResponse) {
     for (const item of items) {
       const card = cards.find((card) => card.id === item.card_id);
+      if (!card) continue;
       if (
-        card && !stack?.hasFlipped(card.id) &&
+        !stack?.hasFlipped(card.id) &&
         (item.source === "generated" || item.source === "cached") &&
         contextFaces(toOwnedStudyCard(card), item)?.savedExample === false
       ) {
         contexts[card.id] = item;
+        delete contextReasons[card.id];
+      } else if (
+        !contexts[card.id] &&
+        (item.source === "fallback_example" || item.source === "fallback_term") &&
+        (code === "dialogue_quota_exceeded" || code === "generation_failed" || code === null)
+      ) {
+        contextReasons[card.id] = code ?? "generation_failed";
       }
     }
   }
@@ -173,17 +195,27 @@
       try {
         const response = await generateReviewDialogues(unseen);
         if (!isCurrent(currentOperation)) return;
-        applyContexts(response.items);
+        applyContexts(response);
         break;
       } catch (error) {
         if (!isCurrent(currentOperation)) return;
-        if (!(error instanceof ApiClientError)) break;
-        if (error.kind === "authentication" || error.status === 401) break;
-        if (error.status === 403) {
-          consentRequired = error.code === "genai_consent_required";
-          break;
+        if (error instanceof ApiClientError) {
+          if (error.kind === "authentication" || error.status === 401) break;
+          if (error.status === 403) {
+            consentRequired = error.code === "genai_consent_required";
+            break;
+          }
+          if (error.code === "generation_not_configured") break;
+          if (error.retryable && attempt === 0) {
+            // Revealed cards drop out of the retry, so their failure is final.
+            for (const id of unseen) {
+              if (stack?.hasFlipped(id)) contextReasons[id] = "generation_failed";
+            }
+            continue;
+          }
         }
-        if (error.code === "generation_not_configured" || !error.retryable) break;
+        for (const id of unseen) contextReasons[id] = "generation_failed";
+        break;
       }
     }
     loadingIds = [];
@@ -414,6 +446,7 @@
         bind:this={stack}
         {contexts}
         {contextState}
+        {contextReasons}
         contextual
         pageTurn
         wordList={studyCards}
