@@ -74,6 +74,9 @@ async function answerBatch(page: Page) {
     const answer = page.getByRole("button", { name: "Knew it", exact: true });
     const reveal = page.locator("#reveal-meaning");
     await expect(reveal).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "AI example warning" }),
+    ).toHaveCount(0);
     await expect(answer).toHaveCount(0);
     await reveal.click();
     const active = page.locator('.swipe--card[aria-hidden="false"]');
