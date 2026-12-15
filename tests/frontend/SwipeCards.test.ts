@@ -1336,15 +1336,18 @@ describe("AI example warning", () => {
     expect(front.lastElementChild?.textContent?.trim()).toBe("");
     expect(button).toHaveAttribute("aria-expanded", "false");
     expect(button.tabIndex).toBe(0);
+    expect(button).not.toHaveAttribute("aria-describedby");
     await fireEvent.click(button);
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent(message);
+    expect(dialog.textContent?.trim().replace(/\s+/g, " ")).toBe(message);
+    expect(button).toHaveAccessibleDescription(message);
     expect(dialog.closest(".card-face")).toBeNull();
     expect(dialog.querySelector("button, a")).toBeNull();
     expect(button).toHaveAttribute("aria-expanded", "true");
     expect(dialog.id).not.toBe("");
     expect(button).toHaveAttribute("aria-controls", dialog.id);
     await fireEvent.click(button);
+    expect(button).not.toHaveAttribute("aria-describedby");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await fireEvent.click(
       screen.getByRole("button", { name: "Reveal meaning" }),
@@ -1395,6 +1398,7 @@ describe("AI example warning", () => {
     expect(screen.queryByRole("button", { name })).toBeNull();
     await fireEvent.click(showQuestionButton());
     await fireEvent.click(screen.getByRole("button", { name }));
-    expect(await screen.findByRole("dialog")).toHaveTextContent(message);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent?.trim().replace(/\s+/g, " ")).toBe(message);
   });
 });

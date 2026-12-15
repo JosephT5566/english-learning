@@ -197,11 +197,15 @@ for (const code of ["generation_failed", "dialogue_quota_exceeded"]) {
     for (const key of ["Enter", "Space"]) {
       await button.press(key);
       await expect(overlay).toHaveText(message);
+      await expect(button).toBeFocused();
+      await expect(button).toHaveAccessibleDescription(message);
       await expect(button).toHaveAttribute("aria-expanded", "true");
       await expect(overlay).toBeInViewport({ ratio: 1 });
       await expect(overlay.getByRole("button")).toHaveCount(0);
-      await button.press(key);
+      await page.keyboard.press(key);
       await expect(overlay).toBeHidden();
+      await expect(button).toBeFocused();
+      await expect(button).not.toHaveAttribute("aria-describedby");
     }
     await button.click();
     await overlay.click();
@@ -209,6 +213,7 @@ for (const code of ["generation_failed", "dialogue_quota_exceeded"]) {
     await expect(overlay).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(overlay).toBeHidden();
+    await expect(button).toBeFocused();
     await button.click();
     await page.mouse.click(2, 2);
     await expect(overlay).toBeHidden();

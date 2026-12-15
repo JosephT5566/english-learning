@@ -77,6 +77,7 @@
 	// UI state（runes）
 	let swipeX = $state(0);
 	let isTopCardBack = $state(false);
+	const warningDescriptionId = $props.id();
 	let warningOpen = $state(false);
 	let turning = $state(false);
 	let turnController: AbortController | undefined;
@@ -754,7 +755,8 @@
 	});
 </script>
 
-<!-- Bits UI defers outside listeners. Only outside clicks bubble past the trigger and panel. -->
+<!-- Any click that bubbles to window closes the warning, even before Bits UI registers
+     its outside listeners. The trigger and panel stop their clicks from bubbling. -->
 <svelte:window onclick={() => (warningOpen = false)} />
 
 <div class="swipe" bind:this={root}>
@@ -883,6 +885,7 @@
 								<Popover.Root bind:open={warningOpen}>
 									<Popover.Trigger
 										aria-label="AI example warning"
+										aria-describedby={warningOpen ? warningDescriptionId : undefined}
 										class="mx-auto grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-[#b46b39] hover:bg-amber-50"
 										onpointerdown={(e) => e.stopPropagation()}
 										onclick={(e) => e.stopPropagation()}
@@ -902,10 +905,12 @@
 											onclick={(e) => e.stopPropagation()}
 											class="z-[200] max-w-64 rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-800 shadow-lg"
 										>
-											{reason === 'dialogue_quota_exceeded'
-												? "Today's AI example limit has been reached."
-												: "Couldn't create an AI example for this card."}
-											{faces?.savedExample ? 'Showing your saved example instead.' : 'Showing the term instead.'}
+											<span id={warningDescriptionId}>
+												{reason === 'dialogue_quota_exceeded'
+													? "Today's AI example limit has been reached."
+													: "Couldn't create an AI example for this card."}
+												{faces?.savedExample ? 'Showing your saved example instead.' : 'Showing the term instead.'}
+											</span>
 										</Popover.Content>
 									</Popover.Portal>
 								</Popover.Root>
