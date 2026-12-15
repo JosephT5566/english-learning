@@ -1345,9 +1345,8 @@ appears only on ready generated or cached scenes with valid credit. Examples
 include `— Friends (S2E14)`, `— The Devil Wears Prada (2006)`, and `— Friends`
 when only the title is available. Model credit is unverified and may be wrong.
 
-#143 will use the same status row for its warning icon on failed or quota-limited
-cards. Those states are mutually exclusive with credit. #143 remains pending
-and may conflict with this change in the `SwipeCards.svelte` status block when merged.
+The warning icon in #143 shares the status row with credit. Failed and
+quota-limited cards have no credit.
 
 ## 2026-12-08: Add assistant debug fields to the backend contract (#147 PR 1)
 
@@ -1424,3 +1423,18 @@ Consent gates every lookup and write. Withdrawal purges that owner's entries.
 An in-flight embedding may write after the purge, but later searches require
 renewed consent and the entry still expires by TTL. Enabled cache lookups emit
 a `search_embedding` event with the entry point, tool name, and hit or miss.
+
+## 2026-12-15: Explain AI example fallbacks in owned review (#143)
+
+Owned review infers the reason from the batch `code` and each card's `source`.
+A fallback with a null code or a failed request after the last allowed attempt
+counts as a generation failure. A quota response also covers cards omitted
+from both the due dialogue items and the deferred list. In a mixed batch,
+`dialogue_quota_exceeded` masks `generation_failed`, so some cards can report
+the daily limit even when generation failed.
+
+Only the active question shows the warning. Its popover explains the saved
+example or term without offering a retry. A card revealed while loading keeps
+its original content and can still show a late failure on return to the front.
+Guest review, consent prompts and unavailable or unconfigured generation stay
+unchanged.

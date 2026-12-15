@@ -168,8 +168,8 @@ function pendingPost() {
       }),
   );
   return {
-    resolve: (items: unknown[]) =>
-      resolve({ items, code: null, prompt_version: "dialogue-v3" }),
+    resolve: (items: unknown[], code: string | null = null) =>
+      resolve({ items, code, prompt_version: "dialogue-v3" }),
     reject: (e: unknown) => reject(e),
   };
 }
@@ -212,18 +212,21 @@ it("opts in, renders accepted AI first and generates only deferred IDs", async (
     "AI-generated",
   );
   expect(screen.getByText(/Preparing a new scene/)).toBeInTheDocument();
+  expect(container.querySelector(warningSelector)).toBeNull();
   post.resolve([dialogueFor(card.id)]);
   await waitFor(() =>
     expect(screen.getAllByText(/AI-generated/)).toHaveLength(3),
   );
+  expect(container.querySelector(warningSelector)).toBeNull();
 });
 it.each([
   null,
   "genai_consent_required",
   "unsupported_language",
+  "dialogue_unavailable",
   "generation_not_configured",
 ])("skips generation for %s or empty deferred list", async (code) => {
-  due(code, code ? [card.id] : []);
+  due(code, code && code !== "dialogue_unavailable" ? [card.id] : []);
   const { container } = render(OwnedReview, { ownerId: 1 });
   await waitFor(() =>
     expect(container.querySelector(".card-front")).toHaveTextContent(
@@ -234,6 +237,7 @@ it.each([
     includeDialogues: true,
   });
   expect(api.generateReviewDialogues).not.toHaveBeenCalled();
+  expect(container.querySelector(warningSelector)).toBeNull();
 });
 it.each(["resolve", "retry"])(
   "keeps a flipped card frozen across %s",
@@ -325,6 +329,8 @@ it.each([
     ),
   );
   expect(api.generateReviewDialogues).toHaveBeenCalledTimes(1);
+  if (code === "generation_not_configured")
+    expect(container.querySelector(warningSelector)).toBeNull();
 });
 it.each(["GET", "POST"])(
   "handles %s consent and grants only for the remaining unseen card",
@@ -360,6 +366,7 @@ it.each(["GET", "POST"])(
     const top = container.querySelector(".swipe--card")!;
     random.mockRestore();
     expect(top).toHaveAccessibleName("Question card for resilient");
+    expect(top.querySelector(warningSelector)).toBeNull();
     const remaining = second;
     await fireEvent.click(
       screen.getByRole("button", { name: "Reveal meaning" }),
@@ -437,9 +444,13 @@ it.each(["unmount", "account switch"])(
   },
 );
 
-it.each([undefined, "unrecognized"])(
-  "keeps review usable on a dialogue 403 with code %s",
-  async (code) => {
+it.each([
+  [403, undefined],
+  [403, "unrecognized"],
+  [401, undefined],
+] as const)(
+  "keeps review usable on a dialogue %i with code %s",
+  async (status, code) => {
     due(null, [card.id], [], [card]);
     const post = pendingPost();
     const { container } = render(OwnedReview, { ownerId: 1 });
@@ -447,7 +458,15 @@ it.each([undefined, "unrecognized"])(
     await fireEvent.click(
       screen.getByRole("button", { name: "Reveal meaning" }),
     );
-    post.reject(new ApiClientError("forbidden", "api", true, 403, code));
+    post.reject(
+      new ApiClientError(
+        "denied",
+        status === 401 ? "authentication" : "api",
+        true,
+        status,
+        code,
+      ),
+    );
     await waitFor(() =>
       expect(container.querySelector(".card-front")).not.toHaveTextContent(
         "Preparing a new scene",
@@ -459,6 +478,11 @@ it.each([undefined, "unrecognized"])(
     expect(api.generateReviewDialogues).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "Grant consent" })).toBeNull();
     expect(screen.getByRole("button", { name: "Knew it" })).toBeEnabled();
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Show question" }),
+    );
+    await screen.findByRole("group", { name: "Question card for resilient" });
+    expect(container.querySelector(warningSelector)).toBeNull();
   },
 );
 
@@ -473,3 +497,163 @@ it("allows consent in an empty review", async () => {
   expect(api.grantGenAIConsent).toHaveBeenCalledTimes(1);
   expect(api.generateReviewDialogues).not.toHaveBeenCalled();
 });
+
+const warningSelector = 'button[aria-label="AI example warning"]';
+const failure = "Couldn't create an AI example for this card.";
+const quota = "Today's AI example limit has been reached.";
+const saved = "Showing your saved example instead.";
+const term = "Showing the term instead.";
+
+function fallback(item: typeof card) {
+  return {
+    card_id: item.id,
+    source: item.example_sentence ? "fallback_example" : "fallback_term",
+    content: null,
+    kind: null,
+    generated_on: null,
+    fallback: item.example_sentence
+      ? { example_sentence: item.example_sentence, example_translation: null }
+      : null,
+  };
+}
+
+async function expectWarning(message: string) {
+  const button = screen.getByRole("button", { name: "AI example warning" });
+  expect(screen.queryByText(message)).toBeNull();
+  await fireEvent.click(button);
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent?.trim().replace(/\s+/g, " ")).toBe(message);
+}
+
+for (const [code, reason] of [
+  ["generation_failed", failure],
+  ["dialogue_quota_exceeded", quota],
+  [null, failure],
+] as const) {
+  // The API also reports a synchronous generation timeout as generation_failed.
+  it.each([
+    {
+      source: "fallback_example",
+      example_sentence: card.example_sentence,
+      suffix: saved,
+    },
+    { source: "fallback_term", example_sentence: null, suffix: term },
+  ])(
+    `explains GET ${code} for $source`,
+    async ({ example_sentence, suffix }) => {
+      const item = { ...card, example_sentence };
+      due(code, [], [fallback(item)], [item]);
+      render(OwnedReview, { ownerId: 1 });
+      const group = await screen.findByRole("group", {
+        name: "Question card for resilient",
+      });
+      expect(group.querySelector(".card-front")).toHaveTextContent(
+        example_sentence ?? card.term,
+      );
+      await expectWarning(`${reason} ${suffix}`);
+    },
+  );
+}
+
+it("marks only the missing card when GET quota clears deferred IDs beside a cached scene", async () => {
+  due("dialogue_quota_exceeded", [], [dialogueFor(second.id)]);
+  render(OwnedReview, { ownerId: 1 });
+  const ready = await screen.findByRole("group", {
+    name: "Question card for second",
+  });
+  expect(ready).toHaveTextContent("AI-generated");
+  expect(ready.querySelector(warningSelector)).toBeNull();
+  await fireEvent.click(screen.getByRole("button", { name: "Reveal meaning" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Knew it" }));
+  await screen.findByRole("group", { name: "Question card for resilient" });
+  expect(api.generateReviewDialogues).not.toHaveBeenCalled();
+  await expectWarning(`${quota} ${saved}`);
+});
+
+it.each(["generation_failed", "dialogue_quota_exceeded", null])(
+  "explains a deferred POST fallback with code %s after early reveal",
+  async (code) => {
+    due(null, [card.id], [], [card]);
+    const post = pendingPost();
+    const { container } = render(OwnedReview, { ownerId: 1 });
+    await screen.findByText(/Preparing a new scene/);
+    expect(container.querySelector(warningSelector)).toBeNull();
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Reveal meaning" }),
+    );
+    post.resolve([fallback(card)], code);
+    await waitFor(() =>
+      expect(screen.queryByText(/Preparing a new scene/)).toBeNull(),
+    );
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Show question" }),
+    );
+    await expectWarning(
+      `${code === "dialogue_quota_exceeded" ? quota : failure} ${saved}`,
+    );
+  },
+);
+
+it.each([true, false])(
+  "explains a failed POST after retryable=%s timeout",
+  async (retryable) => {
+    due(null, [card.id], [], [card]);
+    api.generateReviewDialogues.mockRejectedValue(
+      new ApiClientError("timeout", "api", retryable, 408),
+    );
+    render(OwnedReview, { ownerId: 1 });
+    await screen.findByRole("group", { name: "Question card for resilient" });
+    await waitFor(() =>
+      expect(screen.queryByText(/Preparing a new scene/)).toBeNull(),
+    );
+    expect(api.generateReviewDialogues).toHaveBeenCalledTimes(
+      retryable ? 2 : 1,
+    );
+    await expectWarning(`${failure} ${saved}`);
+  },
+);
+
+it.each(["generation_failed", "dialogue_quota_exceeded", null])(
+  "separates generated and fallback cards in a mixed POST with code %s",
+  async (code) => {
+    due(null, [card.id, second.id]);
+    const post = pendingPost();
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const { container } = render(OwnedReview, { ownerId: 1 });
+    try {
+      await screen.findByRole("group", { name: "Question card for resilient" });
+    } finally {
+      random.mockRestore();
+    }
+    expect(container.querySelector(warningSelector)).toBeNull();
+    post.resolve(
+      [fallback(card), { ...dialogueFor(second.id), source: "generated" }],
+      code,
+    );
+    await screen.findByText(/AI-generated/);
+    expect(
+      container.querySelector('[aria-label="Question card for second"]'),
+    ).toHaveTextContent("AI-generated");
+    expect(
+      container.querySelector(
+        '[aria-label="Question card for second"] button[aria-label="AI example warning"]',
+      ),
+    ).toBeNull();
+    await expectWarning(
+      `${code === "dialogue_quota_exceeded" ? quota : failure} ${saved}`,
+    );
+    await fireEvent.click(
+      screen.getByRole("button", { name: "AI example warning" }),
+    );
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Reveal meaning" }),
+    );
+    await fireEvent.click(screen.getByRole("button", { name: "Knew it" }));
+    const active = await screen.findByRole("group", {
+      name: "Question card for second",
+    });
+    expect(active).toHaveTextContent("A new scene.");
+    expect(active).toHaveTextContent("AI-generated");
+    expect(active.querySelector(warningSelector)).toBeNull();
+  },
+);

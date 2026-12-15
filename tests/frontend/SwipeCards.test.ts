@@ -1313,3 +1313,92 @@ describe("SwipeCards page turn", () => {
     },
   );
 });
+
+describe("AI example warning", () => {
+  const name = "AI example warning";
+  const message =
+    "Couldn't create an AI example for this card. Showing your saved example instead.";
+  const contextReasons = { [card.id]: "generation_failed" } as const;
+  const props = { wordList: [toOwnedStudyCard(card)], contextReasons };
+
+  it("puts only an icon in the final contextual front row and links the explanation", async () => {
+    const guest = render(SwipeCards, props);
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    guest.unmount();
+    const { container } = render(SwipeCards, { ...props, contextual: true });
+    const front = container.querySelector(".card-front")!;
+    const button = screen.getByRole("button", { name });
+    expect(front.lastElementChild?.contains(button)).toBe(true);
+    expect(front).toHaveTextContent(card.example_sentence!);
+    expect(front).not.toHaveTextContent(
+      /AI-generated|Preparing a new scene|Couldn't create|Showing your saved/,
+    );
+    expect(front.lastElementChild?.textContent?.trim()).toBe("");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(button.tabIndex).toBe(0);
+    expect(button).not.toHaveAttribute("aria-describedby");
+    await fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent?.trim().replace(/\s+/g, " ")).toBe(message);
+    expect(button).toHaveAccessibleDescription(message);
+    expect(dialog.closest(".card-face")).toBeNull();
+    expect(dialog.querySelector("button, a")).toBeNull();
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(dialog.id).not.toBe("");
+    expect(button).toHaveAttribute("aria-controls", dialog.id);
+    await fireEvent.click(button);
+    expect(button).not.toHaveAttribute("aria-describedby");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Reveal meaning" }),
+    );
+    expect(
+      container.querySelector('.card-back [aria-label="AI example warning"]'),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+
+  it("stops pointerdown and click on both trigger and explanation without a swipe or rating", async () => {
+    const onAnswer = vi.fn();
+    render(SwipeCards, { ...props, contextual: true, onAnswer });
+    const surface = screen.getByRole("group", {
+      name: "Question card for resilient",
+    });
+    const button = screen.getByRole("button", { name });
+    const bubbled = vi.fn();
+    window.addEventListener("pointerdown", bubbled);
+    window.addEventListener("click", bubbled);
+    try {
+      await fireEvent.pointerDown(button);
+      await fireEvent.click(button);
+      const dialog = await screen.findByRole("dialog");
+      await fireEvent.pointerDown(dialog);
+      await fireEvent.click(dialog);
+      expect(bubbled).not.toHaveBeenCalled();
+      expect(dialog).toBeInTheDocument();
+    } finally {
+      window.removeEventListener("pointerdown", bubbled);
+      window.removeEventListener("click", bubbled);
+    }
+    await expectSwipeLocked(surface);
+    for (const key of ["1", "2", "3", "4"])
+      await fireEvent.keyDown(surface, { key });
+    expect(surface).not.toHaveClass("is-back");
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
+  it("carries the reason onto the frozen front when loading ends after reveal", async () => {
+    const { rerender } = scene(undefined, {}, "loading");
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Reveal meaning" }),
+    );
+    const settled = { contextState: "fallback", contextReasons } as const;
+    await rerender(settled);
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    await fireEvent.click(showQuestionButton());
+    await fireEvent.click(screen.getByRole("button", { name }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent?.trim().replace(/\s+/g, " ")).toBe(message);
+  });
+});

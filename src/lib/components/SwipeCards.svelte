@@ -3,7 +3,8 @@
 <script lang="ts">
 	import ContextFace from '$lib/components/ContextFace.svelte';
 	import { contextFaces } from '$lib/review/presentation';
-	import type { ReviewContext, ReviewDecision } from '$lib/api/contracts';
+	import { Popover } from 'bits-ui';
+	import type { DialogueResponse, ReviewContext, ReviewDecision } from '$lib/api/contracts';
 	import type { CardAnswer, StudyCard } from '$lib/review/presentation';
 	import type { StudyDirection } from '$lib/types';
 	import { canAnswerCard } from '$lib/review/interaction';
@@ -14,6 +15,7 @@
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import Modal from '$lib/components/Modal.svelte';
 
+	type ContextReason = NonNullable<DialogueResponse['code']>;
 	type ContextState = 'ready' | 'loading' | 'fallback';
 
 	// 透過 runes 取得 props
@@ -25,6 +27,7 @@
 		answerDisabled = false,
 		contextual = false,
 		contexts = {},
+		contextReasons = {},
 		contextState = 'fallback',
 		pageTurn = false,
 	}: {
@@ -35,21 +38,23 @@
 		answerDisabled?: boolean;
 		contextual?: boolean;
 		pageTurn?: boolean;
+		contextReasons?: Readonly<Record<string, ContextReason | undefined>>;
 		contexts?: Readonly<Record<string, ReviewContext | undefined>>;
 		contextState?: ContextState | Readonly<Record<string, ContextState>>;
 	} = $props();
 
-	const revealed = new SvelteMap<string, { context: ReviewContext | undefined; state: ContextState }>();
+	const revealed = new SvelteMap<string, { context: ReviewContext | undefined; state: ContextState; reason: ContextReason | undefined }>();
 	export function hasFlipped(cardId: string) {
 		return revealed.has(cardId);
 	}
 	function cardContext(id: string) {
 		const state = typeof contextState === 'string' ? contextState : contextState[id] ?? 'fallback';
 		const frozen = revealed.get(id);
+		const reason = contextReasons[id];
 		if (frozen?.state === 'loading' && state !== 'loading') {
-			return { context: frozen.context, state: 'fallback' as const };
+			return { context: frozen.context, state: 'fallback' as const, reason };
 		}
-		return frozen ?? { context: contexts[id], state };
+		return frozen ?? { context: contexts[id], state, reason };
 	}
 
 	let root: HTMLDivElement | undefined = $state(); // .swipe
@@ -72,6 +77,8 @@
 	// UI state（runes）
 	let swipeX = $state(0);
 	let isTopCardBack = $state(false);
+	const warningDescriptionId = $props.id();
+	let warningOpen = $state(false);
 	let turning = $state(false);
 	let turnController: AbortController | undefined;
 	const PREPARE_TIMEOUT_MS = 5000;
@@ -268,6 +275,7 @@
 			return;
 		}
 
+		warningOpen = false;
 		const word = currentWord;
 		if (showingAnswer && contextual && word && !hasFlipped(word.id)) {
 			revealed.set(word.id, cardContext(word.id));
@@ -747,6 +755,10 @@
 	});
 </script>
 
+<!-- Any click that bubbles to window closes the warning, even before Bits UI registers
+     its outside listeners. The trigger and panel stop their clicks from bubbling. -->
+<svelte:window onclick={() => (warningOpen = false)} />
+
 <div class="swipe" bind:this={root}>
 	<p class="sr-only" aria-live="polite" aria-atomic="true">{announcement}</p>
 	{#if !hasCards}
@@ -817,7 +829,7 @@
 
 		<div class="swipe--cards" bind:this={cardsWrap}>
 			{#each wordList as c, i (`${c.id ?? 'no-id'}-${i}`)}
-				{@const { context, state } = cardContext(c.id)}
+				{@const { context, state, reason } = cardContext(c.id)}
 				{@const faces = contextual ? contextFaces(c, context) : null}
 				{@const readyScene = state === 'ready' && faces && !faces.savedExample &&
 					(context?.source === 'generated' || context?.source === 'cached')
@@ -869,6 +881,39 @@
 									AI-generated{readyScene.generated_on ? ' · ' + new Date(readyScene.generated_on + 'T00:00:00').toLocaleDateString('zh-TW') : ''}
 									{#if credit}<span class="block">{credit}</span>{/if}
 								</p>
+							{:else if contextual && state === 'fallback' && reason && i === currentWordIndex && !isTopCardBack}
+								<Popover.Root bind:open={warningOpen}>
+									<Popover.Trigger
+										aria-label="AI example warning"
+										aria-describedby={warningOpen ? warningDescriptionId : undefined}
+										class="mx-auto grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-[#b46b39] hover:bg-amber-50"
+										onpointerdown={(e) => e.stopPropagation()}
+										onclick={(e) => e.stopPropagation()}
+									>
+										<Icon icon="solar:danger-triangle-bold" width="25px" height="25px" />
+									</Popover.Trigger>
+									<Popover.Portal>
+										<Popover.Content
+											role="dialog"
+											aria-label="AI example warning"
+											side="top"
+											sideOffset={4}
+											collisionPadding={12}
+											trapFocus={false}
+											onOpenAutoFocus={(e) => e.preventDefault()}
+											onpointerdown={(e) => e.stopPropagation()}
+											onclick={(e) => e.stopPropagation()}
+											class="z-[200] max-w-64 rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-800 shadow-lg"
+										>
+											<span id={warningDescriptionId}>
+												{reason === 'dialogue_quota_exceeded'
+													? "Today's AI example limit has been reached."
+													: "Couldn't create an AI example for this card."}
+												{faces?.savedExample ? 'Showing your saved example instead.' : 'Showing the term instead.'}
+											</span>
+										</Popover.Content>
+									</Popover.Portal>
+								</Popover.Root>
 							{/if}
 							{#if !contextual && f.lessonDate}
 								<div class="lesson-date chip bg-gray-100">{f.lessonDate}</div>
