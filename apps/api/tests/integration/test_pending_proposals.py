@@ -1,11 +1,12 @@
 """Pending proposals use owner-bound transactions and an injectable UTC clock."""
 
 import os
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from threading import Barrier
+from time import monotonic, sleep
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
@@ -119,6 +120,25 @@ def test_foreign_deck_rejected(owners):
     assert caught.value.orig.sqlstate == "23503"
 
 
+def test_ttl_measures_elapsed_seconds_across_spring_forward(owners):
+    from app.pending_proposals import list_pending_proposals
+
+    engine, a, deck, _, _ = owners
+    start = datetime(2026, 3, 7, 12, tzinfo=ZoneInfo("America/New_York"))
+    with transaction(engine, a) as session:
+        create(session, a, deck, load_settings(), now=start)
+        (row,) = list_pending_proposals(session, a, now=start)
+        created = row.created_at.astimezone(UTC)
+        assert created == start.astimezone(UTC)
+        assert row.expires_at.astimezone(UTC) - created == timedelta(seconds=604800)
+
+
+def test_naive_clock_is_rejected(owners):
+    engine, a, deck, _, _ = owners
+    with transaction(engine, a) as session, pytest.raises(ValueError, match="aware"):
+        create(session, a, deck, load_settings(), now=NOW.replace(tzinfo=None))
+
+
 @pytest.mark.parametrize("ttl", [604800, 37])
 def test_expiry_releases_capacity_and_allows_retry(owners, monkeypatch, ttl):
     from app.pending_proposals import dismiss_pending_proposal, list_pending_proposals
@@ -220,7 +240,8 @@ def test_owner_cap_dedup_and_dismiss(owners, monkeypatch, cap):
         assert replacement.created and replacement.proposal_id != first.proposal_id
 
 
-def test_concurrent_creates_share_last_slot(owners, monkeypatch):
+@pytest.mark.parametrize("retry", [False, True])
+def test_concurrent_creates_share_last_slot(owners, monkeypatch, retry):
     from app.pending_proposals import TooManyPendingProposals, list_pending_proposals
 
     engine, a, deck, _, _ = owners
@@ -228,17 +249,40 @@ def test_concurrent_creates_share_last_slot(owners, monkeypatch):
     settings = load_settings()
     with transaction(engine, a) as session:
         create(session, a, deck, settings)
-    barrier = Barrier(2, timeout=10)
+    waiter_pid = Future()
 
-    def attempt(term):
-        try:
-            with transaction(engine, a) as session:
-                barrier.wait()
-                return create(session, a, deck, settings, term).created
-        except TooManyPendingProposals:
-            return False
+    def attempt():
+        with transaction(engine, a) as session:
+            waiter_pid.set_result(session.scalar(text("SELECT pg_backend_pid()")))
+            return create(session, a, deck, settings, "two" if retry else "three")
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        assert sorted(pool.map(attempt, ["two", "three"])) == [False, True]
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction(engine, a) as session:
+            first = create(session, a, deck, settings, "two")
+            assert first.created
+            second = pool.submit(attempt)
+            pid = waiter_pid.result(timeout=10)
+            deadline = monotonic() + 10
+            while not session.scalar(
+                text("""
+                    SELECT EXISTS (
+                        SELECT FROM pg_locks
+                        WHERE pid = :pid AND locktype = 'advisory' AND NOT granted
+                          AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+                    )
+                """),
+                {"pid": pid},
+            ):
+                if second.done() or monotonic() >= deadline:
+                    pytest.fail("Second creator did not wait on the first owner lock")
+                sleep(0.01)
+        if retry:
+            result = second.result(timeout=10)
+            assert result.proposal_id == first.proposal_id
+            assert result.created is False
+        else:
+            with pytest.raises(TooManyPendingProposals) as caught:
+                second.result(timeout=10)
+            assert caught.value.code == "too_many_pending_proposals"
     with transaction(engine, a) as session:
         assert len(list_pending_proposals(session, a, now=NOW)) == 2

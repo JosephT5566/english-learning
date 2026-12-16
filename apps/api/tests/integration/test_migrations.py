@@ -279,8 +279,9 @@ def test_auth_revision_inherits_runtime_grants_and_reverses_cleanly(
             == EXPECTED_HEAD_TABLES - POST_AUTH_TABLES
         )
         command.upgrade(config, DIALOGUE_REVISION)
+        command.upgrade(config, PROPOSAL_REVISION)
         with restricted_connection(engine) as connection:
-            for table in DIALOGUE_TABLES:
+            for table in POST_AUTH_TABLES:
                 for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
                     assert connection.scalar(
                         text(

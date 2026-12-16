@@ -202,6 +202,21 @@ def assert_insert_denied(connection: Connection, table: Table, row: dict) -> Non
     assert "row-level security policy" in str(caught.value.orig)
 
 
+def test_proposal_writes_reject_valid_foreign_owner_and_deck(rls_data):
+    engine, (owner_a, owner_b), tables, rows = rls_data
+    table = tables["pending_card_proposals"]
+    foreign = rows[table.name][owner_a]
+    with restricted_connection(engine, owner_b) as connection:
+        assert_insert_denied(connection, table, {**foreign, "id": uuid4()})
+        with pytest.raises(DBAPIError) as caught, connection.begin_nested():
+            connection.execute(
+                table.update()
+                .where(table.c.owner_id == owner_b)
+                .values(owner_id=owner_a, deck_id=foreign["deck_id"])
+            )
+        assert caught.value.orig.sqlstate == "42501"
+
+
 @pytest.mark.parametrize("name", RLS_TABLES)
 def test_owner_isolation_for_every_table(rls_data, name: str) -> None:
     engine, (owner_a, owner_b), tables, rows = rls_data

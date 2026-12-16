@@ -1,8 +1,11 @@
-"""Store validated drafts in the caller's owner-bound transaction."""
+"""Store validated drafts in the caller's owner-bound transaction.
+
+Supplying a naive clock value raises ValueError.
+"""
 
 import hashlib
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 from uuid import UUID, uuid4
 
@@ -31,11 +34,11 @@ class ProposalResult(NamedTuple):
 
 
 def _clock(session: Session, now: datetime | None) -> datetime:
-    return (
-        now
-        if now is not None
-        else session.execute(text("SELECT clock_timestamp()")).scalar_one()
-    )
+    if now is None:
+        now = session.execute(text("SELECT clock_timestamp()")).scalar_one()
+    if now.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    return now.astimezone(UTC)
 
 
 def create_pending_proposal(
@@ -48,9 +51,11 @@ def create_pending_proposal(
     *,
     now: datetime | None = None,
 ) -> ProposalResult:
+    """Pass 1-20 drafts already validated and normalized by propose (CardFields/CardDrafts)."""
     canonical = json.dumps(drafts, sort_keys=True, separators=(",", ":"))
     content_hash = f"sha256:{hashlib.sha256(canonical.encode()).hexdigest()}"
 
+    # Owner IDs use the single-bigint advisory lock namespace, currently unused elsewhere.
     # Separate statements after the lock see the previous creator's commit at READ COMMITTED.
     session.execute(
         text("SELECT pg_advisory_xact_lock(:owner_id)"), {"owner_id": owner_id}
