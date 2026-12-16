@@ -1,21 +1,41 @@
-"""Authenticated HTTP transport for the read-only MCP server."""
+"""Authenticated HTTP transport for the MCP server."""
 
 import logging
+import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 from mcp.server.context import ServerRequestContext
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 from starlette.types import Receive, Scope, Send
 
-from app.assistant.tools import SessionTools
+from app.assistant.propose import ProposalResult, propose_cards
+from app.assistant.tools import (
+    AssistantDeadlineExceeded,
+    SessionTools,
+    set_query_budget,
+)
 from app.auth import CurrentUserDependency
+from app.config import Settings
 from app.database import bind_owner
 from app.errors import ApiError
-from app.rate_limit import MCP_READ_TOOLS
+from app.pending_proposals import (
+    TooManyPendingProposals,
+    create_pending_proposal,
+    find_pending_proposal,
+)
+from app.rate_limit import MCP_READ_TOOLS, PROPOSE_CARDS, RateLimiter
 from app.request_context import emit_operational_event
+from app.writes import CardFields
 
 router = APIRouter()
+
+PROPOSAL_SAVED_MESSAGE = (
+    "Open Pending Proposals in the app to review and confirm these draft cards."
+)
 
 # The SDK includes raw request headers in these warnings.
 logging.getLogger("mcp.server.transport_security").addFilter(
@@ -25,6 +45,115 @@ logging.getLogger("mcp.server.transport_security").addFilter(
         )
     )
 )
+
+
+def _normalize_nfc(value: object) -> object:
+    if isinstance(value, str):
+        return unicodedata.normalize("NFC", value)
+    if isinstance(value, list):
+        return [_normalize_nfc(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _normalize_nfc(item) for key, item in value.items()}
+    return value
+
+
+def _normalized_drafts(cards: list[CardFields]) -> list[dict]:
+    fields = set(CardFields.model_fields)
+    return [
+        _normalize_nfc(card.model_dump(mode="json", include=fields)) for card in cards
+    ]
+
+
+def _ok_proposal_result(proposal_id: UUID, proposal: ProposalResult) -> dict:
+    return {
+        "status": "ok",
+        "proposal_id": str(proposal_id),
+        "deck_id": proposal["deck_id"],
+        "card_count": proposal["card_count"],
+        "warnings": proposal["warnings"],
+        "message": PROPOSAL_SAVED_MESSAGE,
+    }
+
+
+def _execute_propose_cards(
+    session: Session,
+    owner_id: int,
+    arguments: dict,
+    deadline: float,
+    settings: Settings,
+    limiter: RateLimiter,
+    request_id: str,
+) -> dict:
+    # Step 1: validate deck ownership, compute duplicate warnings, and resolve
+    # exhausted-budget dedup hits inside a read-only transaction.
+    try:
+        set_query_budget(session, deadline, readonly=True)
+        proposal = propose_cards(session, owner_id, arguments)
+        if not isinstance(proposal, ProposalResult):
+            return proposal
+
+        deck_id = UUID(proposal["deck_id"])
+        drafts = _normalized_drafts(proposal.drafts)
+        warnings = proposal["warnings"]
+
+        if limiter.peek(owner_id, PROPOSE_CARDS) is not None:
+            existing_id = find_pending_proposal(session, owner_id, deck_id, drafts)
+            if existing_id is not None:
+                return _ok_proposal_result(existing_id, proposal)
+            emit_operational_event(
+                {
+                    "event": "rate_limited",
+                    "request_id": request_id,
+                    "entry": "mcp_tool",
+                    "tool": "propose_cards",
+                    "budget": PROPOSE_CARDS,
+                }
+            )
+            raise ApiError(
+                status_code=429,
+                code="rate_limited",
+                message="Too many requests were received.",
+                retryable=True,
+            )
+    except SQLAlchemyError as error:
+        if getattr(getattr(error, "orig", None), "sqlstate", None) == "57014":
+            raise AssistantDeadlineExceeded() from None
+        raise
+    finally:
+        session.rollback()
+
+    # Step 2: persist the validated drafts in a separate short writable transaction.
+    # bind_owner reapplies transaction-local app.user_id via Session.after_begin.
+    try:
+        set_query_budget(session, deadline, readonly=False)
+        stored = create_pending_proposal(
+            session, owner_id, deck_id, drafts, warnings, settings
+        )
+        session.commit()
+    except TooManyPendingProposals:
+        session.rollback()
+        return {"error": TooManyPendingProposals.code}
+    except SQLAlchemyError as error:
+        session.rollback()
+        if getattr(getattr(error, "orig", None), "sqlstate", None) == "57014":
+            raise AssistantDeadlineExceeded() from None
+        raise
+    except Exception:
+        session.rollback()
+        raise
+
+    if stored.created:
+        limiter.consume(owner_id, PROPOSE_CARDS)
+        emit_operational_event(
+            {
+                "event": "mcp_proposal_created",
+                "request_id": request_id,
+                "proposal_id": str(stored.proposal_id),
+                "card_count": proposal["card_count"],
+                "warning_count": len(warnings),
+            }
+        )
+    return _ok_proposal_result(stored.proposal_id, proposal)
 
 
 @contextmanager
@@ -55,6 +184,16 @@ def open_http_tools(
         )
 
         def execute(name: str, arguments: dict, deadline: float) -> dict:
+            if name == "propose_cards":
+                return _execute_propose_cards(
+                    session,
+                    owner_id,
+                    arguments,
+                    deadline,
+                    state.settings,
+                    limiter,
+                    str(request.state.request_id),
+                )
             if (
                 name in {"get_due_cards", "get_review_stats"}
                 and limiter.check(owner_id, MCP_READ_TOOLS) is not None

@@ -827,7 +827,8 @@ def test_mcp_propose_cards_enforces_owner_cap_and_slot_release(
         connection.execute(
             text(
                 "UPDATE pending_card_proposals "
-                "SET expires_at = created_at - interval '1 second' WHERE id = :id"
+                "SET created_at = created_at - interval '2 days', "
+                "expires_at = created_at - interval '1 day' WHERE id = :id"
             ),
             {"id": str(seeded_ids[1])},
         )
@@ -983,7 +984,8 @@ def test_mcp_propose_cards_dedup_normalization_and_scope(
         connection.execute(
             text(
                 "UPDATE pending_card_proposals "
-                "SET expires_at = created_at - interval '1 second' WHERE id = :id"
+                "SET created_at = created_at - interval '2 days', "
+                "expires_at = created_at - interval '1 day' WHERE id = :id"
             ),
             {"id": pair_second_id},
         )

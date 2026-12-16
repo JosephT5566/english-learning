@@ -1447,3 +1447,35 @@ confirmation. This depends on another table, so serialize creation per owner and
 for an active deck and content match before enforcing the cap (default 50). Compute
 expiry at creation from the configured TTL (default 7 days). Expired rows remain stored
 and leave the pending set without a cleanup job. Proposal creation writes no learning data.
+
+## 2026-12-16: Expose propose_cards through MCP as server-stored drafts (#158 PR B)
+
+`app/assistant/mcp_server.py` selects tools from an explicit allowlist constant
+(`MCP_TOOL_NAMES`: the three read tools plus `propose_cards`) rather than adding a new
+registry tier or changing `model_visible_tools()`. The in-app assistant tool set,
+`SessionTools` read-only invariant, and the rule that write tools are never model-visible
+remain unchanged. `propose_cards` keeps the existing `PROPOSE_SCHEMA` and `validate_call`
+validation, sets `read_only_hint=False`, `destructive_hint=False`, `idempotent_hint=True`,
+and `open_world_hint=False`, and adds `deck_not_found`, `deck_archived`, `too_many_cards`,
+and `too_many_pending_proposals` to `PUBLIC_ERROR_CODES`. Read-tool `ApiError` handling
+continues to expose only `genai_consent_required` and `rate_limited`.
+
+HTTP MCP executes `propose_cards` directly in two transactions on the owner-bound session:
+a read-only transaction runs `app/assistant/propose.py` for deck resolution and duplicate
+warnings (returning `needs_deck` or deck errors without writing), then rolls back before a
+short writable transaction persists normalized NFC `CardFields` drafts into
+`pending_card_proposals` only. No `learning_cards`, `review_states`, or `card_embeddings`
+rows are written, no GenAI consent is required, and no embedding call is made. Tool results
+return only `status`, the stored `proposal_id`, `deck_id`, `card_count`, `warnings`, and a
+fixed confirmation hint with no app URL or draft content.
+
+`RateLimiter` adds a third per-owner budget, `propose_cards` (default 10 per 60 seconds;
+0 disables), with non-mutating `peek()` and zero-clamped `consume()`. Only calls that
+insert a new pending proposal consume a token; invalid calls, `needs_deck`, deck errors,
+deduplication hits (including retries while the budget is exhausted), cap rejections, and
+failed writes consume nothing. Concurrent creates that pass `peek()` simultaneously can
+temporarily exceed 10 creations within the window, bounded by server concurrency and the
+database-level 50-proposal owner cap. Newly created proposals emit one allowlisted
+`mcp_proposal_created` operational event (`request_id`, `proposal_id`, `card_count`,
+`warning_count`) with no `owner_id`, draft content, token, or email; deduplication hits do
+not emit a second created event.

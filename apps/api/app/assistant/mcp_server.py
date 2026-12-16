@@ -10,18 +10,47 @@ from mcp.server.lowlevel import Server
 
 from app.assistant.tools import (
     AssistantDeadlineExceeded,
-    read_tools,
+    ToolSpec,
+    model_visible_tools,
     validate_call,
 )
 from app.config import Settings
 from app.errors import ApiError
+
+MCP_TOOL_NAMES = frozenset(
+    {
+        "search_cards",
+        "get_due_cards",
+        "get_review_stats",
+        "propose_cards",
+    }
+)
+
+PROPOSE_ANNOTATIONS = types.ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
 
 PUBLIC_ERROR_CODES = {
     "invalid_tool_call",
     "tool_unavailable",
     "genai_consent_required",
     "rate_limited",
+    "deck_not_found",
+    "deck_archived",
+    "too_many_cards",
+    "too_many_pending_proposals",
 }
+
+
+def _mcp_tools() -> dict[str, ToolSpec]:
+    return {
+        name: spec
+        for name, spec in model_visible_tools().items()
+        if name in MCP_TOOL_NAMES
+    }
 
 
 def tool_result(output: dict) -> types.CallToolResult:
@@ -62,9 +91,13 @@ def build_mcp_server(
                     name=spec.name,
                     description=spec.schema["description"],
                     input_schema=spec.schema["parameters"],
-                    annotations=types.ToolAnnotations(read_only_hint=True),
+                    annotations=(
+                        PROPOSE_ANNOTATIONS
+                        if spec.name == "propose_cards"
+                        else types.ToolAnnotations(read_only_hint=True)
+                    ),
                 )
-                for spec in read_tools().values()
+                for spec in _mcp_tools().values()
             ]
         )
 
@@ -73,12 +106,17 @@ def build_mcp_server(
     ) -> types.CallToolResult:
         try:
             name = params.name
-            if name not in read_tools():
+            if name not in MCP_TOOL_NAMES:
                 return tool_result({"error": "invalid_tool_call"})
             try:
                 arguments = validate_call(name, params.arguments or {}, settings)
-            except ValueError:
-                return tool_result({"error": "invalid_tool_call"})
+            except ValueError as error:
+                code = (
+                    "too_many_cards"
+                    if str(error) == "too_many_cards"
+                    else "invalid_tool_call"
+                )
+                return tool_result({"error": code})
 
             deadline = time.monotonic() + settings.assistant_timeout_seconds
 

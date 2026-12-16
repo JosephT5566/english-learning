@@ -853,9 +853,9 @@ ranking. `reads.get_due_cards` retains pagination and filter behavior. Statistic
 `reads.DUE_CONDITION` rather than duplicating due rules. Tools use a common request-time
 snapshot, explicit owner predicates and transaction-local RLS binding.
 
-`app/assistant/mcp_server.py` exposes the registry's read tier to in-process MCP clients and to the FastAPI `/mcp` route. FastAPI authenticates each HTTP request through `current_user` and attaches the verified owner ID to request state before delegating to the SDK. Each tool call opens a fresh owner-bound session for PostgreSQL row-level security. The FastAPI lifespan runs the stateless, JSON-response transport and stops its session manager before disposing of the database engine. The route is outside the public REST OpenAPI schema.
+`app/assistant/mcp_server.py` exposes an explicit allowlist (`MCP_TOOL_NAMES`: the three read tools plus `propose_cards`) to in-process MCP clients and to the FastAPI `/mcp` route without changing `model_visible_tools()` or the in-app assistant registry. FastAPI authenticates each HTTP request through `current_user` and attaches the verified owner ID to request state before delegating to the SDK. Each tool call opens a fresh owner-bound session for PostgreSQL row-level security. The FastAPI lifespan runs the stateless, JSON-response transport and stops its session manager before disposing of the database engine. The route is outside the public REST OpenAPI schema.
 
-The FastAPI lifespan creates one in-memory token bucket limiter. REST, assistant, and HTTP MCP searches share the authenticated owner's `search` budget at `semantic_search.search_cards`, after consent and coverage checks and before the embedding call. HTTP MCP checks the separate `mcp_read_tools` budget for validated `get_due_cards` and `get_review_stats` calls. REST returns 429 with `Retry-After`. MCP and the assistant expose `rate_limited` in tool results, and the assistant includes it in its public summary enum. Buckets reset on restart or scale-to-zero. With `max-instances > 1`, each instance applies its own limits.
+The FastAPI lifespan creates one in-memory token bucket limiter with three budgets per owner. REST, assistant, and HTTP MCP searches share the authenticated owner's `search` budget at `semantic_search.search_cards`, after consent and coverage checks and before the embedding call. HTTP MCP checks the separate `mcp_read_tools` budget for validated `get_due_cards` and `get_review_stats` calls, and checks the `propose_cards` budget via `peek()`/`consume()` so only newly inserted pending proposals spend a token. REST returns 429 with `Retry-After`. MCP and the assistant expose `rate_limited` in tool results, and the assistant includes it in its public summary enum. Buckets reset on restart or scale-to-zero. With `max-instances > 1`, each instance applies its own limits.
 
 The lifespan also creates one bounded query embedding cache, shared by REST,
 assistant JSON and SSE, and HTTP MCP. After consent and the rate-limit check,
@@ -1098,3 +1098,15 @@ checks the configured cap (default 50) before inserting a new proposal. Listing,
 deduplication and counting exclude dismissed and expired rows (default TTL 7 days).
 Any draft key found in the same owner's `learning_cards.creation_idempotency_key`
 also excludes the entire proposal. The caller owns the transaction.
+
+HTTP MCP `propose_cards` (`apps/api/app/assistant/mcp_routes.py`) validates arguments with
+the shared `validate_call` rules, runs `app/assistant/propose.py` inside a read-only
+transaction on the owner-bound session (returning `needs_deck`, `deck_not_found`, or
+`deck_archived`, or resolving an active deduplication match when the `propose_cards` rate
+limit is exhausted), rolls back that read transaction, and then opens a separate short
+writable transaction where `bind_owner` reapplies transaction-local `app.user_id` before
+calling `create_pending_proposal` with NFC-normalized `CardFields` dicts. Only newly
+inserted rows consume a `propose_cards` rate-limit token and emit the allowlisted
+`mcp_proposal_created` event (`request_id`, `proposal_id`, `card_count`, `warning_count`).
+No learning cards, review states, or embeddings are written, and GenAI consent is not
+required.
