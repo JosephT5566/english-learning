@@ -1088,3 +1088,13 @@ Home replaces its invitation with an ordinary offline card when `authOffline` is
 Recovery silently removes the card. `GuestReview.svelte` listens locally for online/offline events
 and shows the validated snapshot's `generated_at` date below the card only while offline. The
 caption formats the date in English and UTC, including the year to identify old saved copies.
+
+## Pending card proposals (2026-12-16)
+
+`apps/api/app/pending_proposals.py` stores validated drafts in `pending_card_proposals`
+under owner RLS and a composite deck-owner foreign key. Creation takes a transaction
+advisory lock per owner, reuses an active match by deck and canonical draft hash, then
+checks the configured cap (default 50) before inserting a new proposal. Listing, dismissal,
+deduplication and counting exclude dismissed and expired rows (default TTL 7 days).
+Any draft key found in the same owner's `learning_cards.creation_idempotency_key`
+also excludes the entire proposal. The caller owns the transaction.

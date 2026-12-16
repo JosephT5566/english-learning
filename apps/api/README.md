@@ -65,6 +65,8 @@ file beside `pyproject.toml`. The table below and `.env.example` list supported 
 | `RELEASE_SMOKE_EMAIL`                | Unset                           | Exact `.iam.gserviceaccount.com` email of the dedicated smoke account                                                               |
 | `VERTEX_PROJECT_ID`                  | Unset                           | Google Cloud project that enables provider-backed embeddings and semantic search when configured                                    |
 | `VERTEX_LOCATION`                    | `us-central1`                   | Vertex AI region used for embedding requests                                                                                        |
+| `PENDING_PROPOSAL_TTL_SECONDS`       | `604800`                        | Pending proposal lifetime in seconds, integer 1-2592000 (default 7 days)                                                            |
+| `PENDING_PROPOSAL_MAX_PER_OWNER`     | `50`                            | Maximum active proposals per owner, integer 1-10000                                                                                 |
 | `SEARCH_RATE_LIMIT_PER_USER`         | `30`                            | Search bucket capacity, integer 0-10000. Zero disables the budget.                                                                  |
 | `SEARCH_RATE_LIMIT_WINDOW_SECONDS`   | `60`                            | Seconds to refill the search bucket from empty, integer 1-86400                                                                     |
 | `MCP_TOOL_RATE_LIMIT_PER_USER`       | `60`                            | MCP read bucket capacity, integer 0-10000. Zero disables the budget.                                                                |
