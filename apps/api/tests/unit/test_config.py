@@ -17,6 +17,8 @@ CONFIG_ENVIRONMENT_VARIABLES = (
     "APP_ENV",
     "PENDING_PROPOSAL_TTL_SECONDS",
     "PENDING_PROPOSAL_MAX_PER_OWNER",
+    "PROPOSE_CARDS_RATE_LIMIT_PER_USER",
+    "PROPOSE_CARDS_RATE_LIMIT_WINDOW_SECONDS",
     "LOG_LEVEL",
     "DATABASE_URL",
     "DATABASE_CONNECT_TIMEOUT_SECONDS",
@@ -341,3 +343,12 @@ def test_pending_proposal_setting_bounds(monkeypatch, ttl, cap):
     settings = load_settings()
     assert settings.pending_proposal_ttl_seconds == ttl
     assert settings.pending_proposal_max_per_owner == cap
+
+
+@pytest.mark.parametrize("capacity,window", [(0, 1), (10000, 86400)])
+def test_propose_cards_rate_limit_setting_bounds(monkeypatch, capacity, window):
+    monkeypatch.setenv("PROPOSE_CARDS_RATE_LIMIT_PER_USER", str(capacity))
+    monkeypatch.setenv("PROPOSE_CARDS_RATE_LIMIT_WINDOW_SECONDS", str(window))
+    settings = load_settings()
+    assert settings.propose_cards_rate_limit_per_user == capacity
+    assert settings.propose_cards_rate_limit_window_seconds == window

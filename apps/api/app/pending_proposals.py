@@ -41,6 +41,34 @@ def _clock(session: Session, now: datetime | None) -> datetime:
     return now.astimezone(UTC)
 
 
+def _canonical_and_hash(drafts: list[dict]) -> tuple[str, str]:
+    canonical = json.dumps(drafts, sort_keys=True, separators=(",", ":"))
+    return canonical, f"sha256:{hashlib.sha256(canonical.encode()).hexdigest()}"
+
+
+def find_pending_proposal(
+    session: Session,
+    owner_id: int,
+    deck_id: UUID,
+    drafts: list[dict],
+    *,
+    now: datetime | None = None,
+) -> UUID | None:
+    """Return the active proposal ID for the same owner, deck, and drafts, if any."""
+    _, content_hash = _canonical_and_hash(drafts)
+    return session.scalar(
+        text(f"""SELECT p.id FROM pending_card_proposals p
+                 WHERE {_STILL_PENDING}
+                   AND p.deck_id = :deck_id AND p.content_hash = :content_hash"""),
+        {
+            "owner_id": owner_id,
+            "now": _clock(session, now),
+            "deck_id": deck_id,
+            "content_hash": content_hash,
+        },
+    )
+
+
 def create_pending_proposal(
     session: Session,
     owner_id: int,
@@ -52,8 +80,7 @@ def create_pending_proposal(
     now: datetime | None = None,
 ) -> ProposalResult:
     """Pass 1-20 drafts already validated and normalized by propose (CardFields/CardDrafts)."""
-    canonical = json.dumps(drafts, sort_keys=True, separators=(",", ":"))
-    content_hash = f"sha256:{hashlib.sha256(canonical.encode()).hexdigest()}"
+    canonical, content_hash = _canonical_and_hash(drafts)
 
     # Owner IDs use the single-bigint advisory lock namespace, currently unused elsewhere.
     # Separate statements after the lock see the previous creator's commit at READ COMMITTED.

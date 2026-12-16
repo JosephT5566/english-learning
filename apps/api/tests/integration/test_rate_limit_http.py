@@ -55,6 +55,8 @@ def configure_fakes(monkeypatch):
         "SEARCH_RATE_LIMIT_WINDOW_SECONDS",
         "MCP_TOOL_RATE_LIMIT_PER_USER",
         "MCP_TOOL_RATE_LIMIT_WINDOW_SECONDS",
+        "PROPOSE_CARDS_RATE_LIMIT_PER_USER",
+        "PROPOSE_CARDS_RATE_LIMIT_WINDOW_SECONDS",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("QUERY_EMBEDDING_CACHE_MAX_ENTRIES", "0")
@@ -86,6 +88,8 @@ def install_limiter(client, **overrides):
 
 
 def freeze_lifespan_limiter(client, monkeypatch):
+    from app.rate_limit import PROPOSE_CARDS
+
     state = client.app.state
     limiter = state.rate_limiter
     assert isinstance(limiter, RateLimiter)
@@ -98,6 +102,10 @@ def freeze_lifespan_limiter(client, monkeypatch):
         MCP_READ_TOOLS: (
             settings.mcp_tool_rate_limit_per_user,
             settings.mcp_tool_rate_limit_window_seconds,
+        ),
+        PROPOSE_CARDS: (
+            settings.propose_cards_rate_limit_per_user,
+            settings.propose_cards_rate_limit_window_seconds,
         ),
     }
     monkeypatch.setattr(limiter, "_clock", lambda: 0.0)
@@ -262,7 +270,11 @@ def test_mcp_reads_share_default_capacity_and_budgets_are_independent(
     for name in READ_TOOLS:
         assert_mcp_limited(call_tool(api_client, headers, name, READ_ARGS))
     tools = rpc_result(rpc(api_client, "tools/list", headers))["tools"]
-    assert {tool["name"] for tool in tools} == {*READ_TOOLS, "search_cards"}
+    assert {tool["name"] for tool in tools} == {
+        *READ_TOOLS,
+        "search_cards",
+        "propose_cards",
+    }
 
     monkeypatch.setitem(limiter._budgets, SEARCH, (1, 60))
     assert mcp_search(api_client, headers)["isError"] is False
@@ -282,7 +294,11 @@ def test_assistant_reads_are_exempt_from_exhausted_mcp_budget(
     install_limiter(api_client, mcp_tool_rate_limit_per_user=1)
     headers = indexed_owner
     tools = rpc_result(rpc(api_client, "tools/list", headers))["tools"]
-    assert {tool["name"] for tool in tools} == {*READ_TOOLS, "search_cards"}
+    assert {tool["name"] for tool in tools} == {
+        *READ_TOOLS,
+        "search_cards",
+        "propose_cards",
+    }
     assert call_tool(api_client, headers, READ_TOOLS[0], READ_ARGS)["isError"] is False
     assert_mcp_limited(call_tool(api_client, headers, READ_TOOLS[1], READ_ARGS))
 
