@@ -82,6 +82,55 @@ def deck_summary(row):
     }
 
 
+def load_active_deck_terms(session, owner_id, deck_id) -> dict[str, list[str]]:
+    rows = (
+        session.execute(
+            text("""
+            SELECT c.id, c.term FROM learning_cards c
+            JOIN learning_decks d ON (d.id, d.owner_id) = (c.deck_id, c.owner_id)
+            WHERE c.owner_id = :owner_id AND d.owner_id = :owner_id
+              AND c.deck_id = :deck_id
+              AND c.archived_at IS NULL AND d.archived_at IS NULL
+            ORDER BY c.id
+        """),
+            {"owner_id": owner_id, "deck_id": deck_id},
+        )
+        .mappings()
+        .all()
+    )
+    existing: dict[str, list[str]] = defaultdict(list)
+    for row in rows:
+        existing[normalize_term(row["term"])].append(str(row["id"]))
+    return existing
+
+
+def duplicate_term_warnings(
+    session,
+    owner_id,
+    deck_id,
+    drafts,
+    *,
+    existing_by_term: dict[str, list[str]] | None = None,
+) -> list[dict]:
+    existing = (
+        existing_by_term
+        if existing_by_term is not None
+        else load_active_deck_terms(session, owner_id, deck_id)
+    )
+    counts = Counter(normalize_term(card.term) for card in drafts)
+    return [
+        {
+            "code": "duplicate_term",
+            "term": card.term,
+            "draft_index": index,
+            "existing_card_ids": list(existing.get(normalize_term(card.term), ())),
+        }
+        for index, card in enumerate(drafts)
+        if counts[normalize_term(card.term)] > 1
+        or existing.get(normalize_term(card.term))
+    ]
+
+
 def propose_cards(session, owner_id, arguments):
     # Reuse the content envelope rather than any HTTP handler or write model.
     drafts = CardDrafts.model_validate({"cards": arguments["cards"]}).cards
@@ -122,35 +171,7 @@ def propose_cards(session, owner_id, arguments):
             }
         deck = deck_summary(rows[0])
 
-    rows = (
-        session.execute(
-            text("""
-            SELECT c.id, c.term FROM learning_cards c
-            JOIN learning_decks d ON (d.id, d.owner_id) = (c.deck_id, c.owner_id)
-            WHERE c.owner_id = :owner_id AND d.owner_id = :owner_id
-              AND c.deck_id = :deck_id
-              AND c.archived_at IS NULL AND d.archived_at IS NULL
-            ORDER BY c.id
-        """),
-            {"owner_id": owner_id, "deck_id": deck["id"]},
-        )
-        .mappings()
-        .all()
-    )
-    existing = defaultdict(list)
-    for row in rows:
-        existing[normalize_term(row["term"])].append(str(row["id"]))
-    counts = Counter(normalize_term(card.term) for card in drafts)
-    warnings = [
-        {
-            "code": "duplicate_term",
-            "term": card.term,
-            "draft_index": index,
-            "existing_card_ids": existing[normalize_term(card.term)],
-        }
-        for index, card in enumerate(drafts)
-        if counts[normalize_term(card.term)] > 1 or existing[normalize_term(card.term)]
-    ]
+    warnings = duplicate_term_warnings(session, owner_id, deck["id"], drafts)
     return ProposalResult(deck=deck, drafts=drafts, warnings=warnings)
 
 

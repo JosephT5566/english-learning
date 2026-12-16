@@ -1061,6 +1061,120 @@
         "title": "CardFields",
         "type": "object"
       },
+      "CardProposal": {
+        "properties": {
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/CardProposalItem"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "deck_id": {
+            "format": "uuid",
+            "title": "Deck Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "proposal_id": {
+            "format": "uuid",
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/CardProposalWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "deck_id",
+          "created_at",
+          "expires_at",
+          "cards",
+          "warnings"
+        ],
+        "title": "CardProposal",
+        "type": "object"
+      },
+      "CardProposalItem": {
+        "properties": {
+          "fields": {
+            "$ref": "#/components/schemas/CardFields"
+          },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "fields"
+        ],
+        "title": "CardProposalItem",
+        "type": "object"
+      },
+      "CardProposalList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CardProposal"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CardProposalList",
+        "type": "object"
+      },
+      "CardProposalWarning": {
+        "properties": {
+          "code": {
+            "const": "duplicate_term",
+            "title": "Code",
+            "type": "string"
+          },
+          "draft_index": {
+            "title": "Draft Index",
+            "type": "integer"
+          },
+          "existing_card_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Existing Card Ids",
+            "type": "array"
+          },
+          "term": {
+            "title": "Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "term",
+          "draft_index",
+          "existing_card_ids"
+        ],
+        "title": "CardProposalWarning",
+        "type": "object"
+      },
       "CardSummary": {
         "properties": {
           "archived_at": {
@@ -4063,6 +4177,112 @@
           }
         },
         "summary": "Exchange Session"
+      }
+    },
+    "/v1/card-proposals": {
+      "get": {
+        "operationId": "list_card_proposals_v1_card_proposals_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardProposalList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Card Proposals"
+      }
+    },
+    "/v1/card-proposals/{proposal_id}": {
+      "get": {
+        "operationId": "get_card_proposal_v1_card_proposals__proposal_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardProposal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Card Proposal"
+      }
+    },
+    "/v1/card-proposals/{proposal_id}/dismiss": {
+      "post": {
+        "operationId": "dismiss_card_proposal_v1_card_proposals__proposal_id__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Dismiss Card Proposal"
       }
     },
     "/v1/cards": {

@@ -131,14 +131,19 @@ def create_pending_proposal(
     return ProposalResult(proposal_id, created=True)
 
 
+_PROPOSAL_COLUMNS = """
+    p.id AS proposal_id, p.deck_id, p.drafts, p.idempotency_keys,
+    p.warnings, p.created_at, p.expires_at
+"""
+
+
 def list_pending_proposals(
     session: Session, owner_id: int, *, now: datetime | None = None
 ) -> list[Row]:
     return list(
         session.execute(
             text(f"""
-            SELECT p.id AS proposal_id, p.deck_id, p.drafts, p.idempotency_keys,
-                   p.warnings, p.created_at, p.expires_at
+            SELECT {_PROPOSAL_COLUMNS}
             FROM pending_card_proposals p
             WHERE {_STILL_PENDING}
             ORDER BY p.created_at, p.id
@@ -146,6 +151,32 @@ def list_pending_proposals(
             {"owner_id": owner_id, "now": _clock(session, now)},
         )
     )
+
+
+def get_pending_proposal(
+    session: Session, owner_id: int, proposal_id: UUID, *, now: datetime | None = None
+) -> Row | None:
+    return session.execute(
+        text(f"""
+            SELECT {_PROPOSAL_COLUMNS}
+            FROM pending_card_proposals p
+            WHERE p.id = :proposal_id AND {_STILL_PENDING}
+        """),
+        {"owner_id": owner_id, "proposal_id": proposal_id, "now": _clock(session, now)},
+    ).one_or_none()
+
+
+def is_dismissed_proposal(session: Session, owner_id: int, proposal_id: UUID) -> bool:
+    found = session.scalar(
+        text("""
+            SELECT 1 FROM pending_card_proposals p
+            WHERE p.id = :proposal_id
+              AND p.owner_id = :owner_id
+              AND p.status = 'dismissed'
+        """),
+        {"owner_id": owner_id, "proposal_id": proposal_id},
+    )
+    return found is not None
 
 
 def dismiss_pending_proposal(

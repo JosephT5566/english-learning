@@ -1110,3 +1110,17 @@ inserted rows consume a `propose_cards` rate-limit token and emit the allowliste
 `mcp_proposal_created` event (`request_id`, `proposal_id`, `card_count`, `warning_count`).
 No learning cards, review states, or embeddings are written, and GenAI consent is not
 required.
+
+Owner-scoped REST routes in `apps/api/app/pending_proposal_routes.py` expose pending
+proposals without any card-creation endpoint: `GET /v1/card-proposals` returns the
+caller's still-pending proposals ordered by `(created_at, id)` as `{"items": [...]}`
+without pagination; `GET /v1/card-proposals/{proposal_id}` returns one still-pending
+proposal or `404 card_proposal_not_found`; and `POST /v1/card-proposals/{proposal_id}/dismiss`
+marks a still-pending proposal dismissed (`204`), treats repeat dismiss of an already
+dismissed proposal (including after expiry) as idempotent `204` without updating
+`dismissed_at`, and returns `404 card_proposal_not_found` for foreign, missing, expired,
+or handled proposals. Each listed or read proposal revalidates stored drafts through
+`CardDrafts`/`CardFields`, pairs them with their stored `idempotency_keys` in bulk-create
+item shape (`{idempotency_key, fields}`), recomputes live `duplicate_term` warnings via
+`app/assistant/propose.py` instead of echoing stored `warnings`, requires no GenAI
+consent, and never writes `learning_cards`, `review_states`, or `card_embeddings`.
