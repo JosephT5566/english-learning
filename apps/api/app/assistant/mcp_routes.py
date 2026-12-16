@@ -8,6 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 from mcp.server.context import ServerRequestContext
+from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.types import Receive, Scope, Send
@@ -57,11 +58,9 @@ def _normalize_nfc(value: object) -> object:
     return value
 
 
-def _normalized_drafts(cards: list[CardFields]) -> list[dict]:
+def _dump_drafts(cards: list[CardFields]) -> list[dict]:
     fields = set(CardFields.model_fields)
-    return [
-        _normalize_nfc(card.model_dump(mode="json", include=fields)) for card in cards
-    ]
+    return [card.model_dump(mode="json", include=fields) for card in cards]
 
 
 def _ok_proposal_result(proposal_id: UUID, proposal: ProposalResult) -> dict:
@@ -84,16 +83,21 @@ def _execute_propose_cards(
     limiter: RateLimiter,
     request_id: str,
 ) -> dict:
+    normalized_arguments = {
+        **arguments,
+        "cards": _normalize_nfc(arguments["cards"]),
+    }
+
     # Step 1: validate deck ownership, compute duplicate warnings, and resolve
     # exhausted-budget dedup hits inside a read-only transaction.
     try:
         set_query_budget(session, deadline, readonly=True)
-        proposal = propose_cards(session, owner_id, arguments)
+        proposal = propose_cards(session, owner_id, normalized_arguments)
         if not isinstance(proposal, ProposalResult):
             return proposal
 
         deck_id = UUID(proposal["deck_id"])
-        drafts = _normalized_drafts(proposal.drafts)
+        drafts = _dump_drafts(proposal.drafts)
         warnings = proposal["warnings"]
 
         if limiter.peek(owner_id, PROPOSE_CARDS) is not None:
@@ -115,6 +119,8 @@ def _execute_propose_cards(
                 message="Too many requests were received.",
                 retryable=True,
             )
+    except ValidationError:
+        return {"error": "invalid_tool_call"}
     except SQLAlchemyError as error:
         if getattr(getattr(error, "orig", None), "sqlstate", None) == "57014":
             raise AssistantDeadlineExceeded() from None

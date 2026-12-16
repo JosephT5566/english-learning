@@ -45,6 +45,14 @@ PUBLIC_ERROR_CODES = {
 }
 
 
+def _tool_annotations(spec: ToolSpec) -> types.ToolAnnotations:
+    if spec.tier == "read":
+        return types.ToolAnnotations(read_only_hint=True)
+    if spec.name == "propose_cards":
+        return PROPOSE_ANNOTATIONS
+    raise ValueError(f"missing MCP annotations for non-read tool: {spec.name}")
+
+
 def _mcp_tools() -> dict[str, ToolSpec]:
     return {
         name: spec
@@ -91,11 +99,7 @@ def build_mcp_server(
                     name=spec.name,
                     description=spec.schema["description"],
                     input_schema=spec.schema["parameters"],
-                    annotations=(
-                        PROPOSE_ANNOTATIONS
-                        if spec.name == "propose_cards"
-                        else types.ToolAnnotations(read_only_hint=True)
-                    ),
+                    annotations=_tool_annotations(spec),
                 )
                 for spec in _mcp_tools().values()
             ]

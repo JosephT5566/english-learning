@@ -389,3 +389,66 @@ def test_propose_cards_public_error_codes_pass_through(
     )
     assert_error(result, code)
     assert "PRIVATE_DETAIL" not in result.model_dump_json()
+
+
+def test_list_tools_rejects_unannotated_non_read_tool(
+    build_server, fake_tools, settings, monkeypatch
+):
+    from app.assistant import mcp_server
+
+    open_tools, _ = fake_tools
+    server = build_server(open_tools, settings)
+    clarification = next(
+        spec for spec in tools.REGISTRY if spec.name == "ask_clarification"
+    )
+    with pytest.raises(ValueError, match="ask_clarification"):
+        mcp_server._tool_annotations(clarification)
+
+    monkeypatch.setattr(
+        mcp_server,
+        "MCP_TOOL_NAMES",
+        mcp_server.MCP_TOOL_NAMES | {"ask_clarification"},
+    )
+
+    async def list_expecting_error():
+        async with Client(server) as client:
+            with pytest.raises(MCPError):
+                await client.list_tools()
+
+    asyncio.run(list_expecting_error())
+    open_tools.assert_not_called()
+
+
+def test_execute_propose_cards_rejects_nfc_expanded_term_over_max_length(
+    settings, monkeypatch
+):
+    from app.assistant import mcp_routes
+    from app.rate_limit import RateLimiter
+
+    # U+0958 decomposes under NFC to 2 code points (U+0915 U+093C), expanding
+    # a 255-char term to 510 chars past CardFields' max_length=255.
+    term = "\u0958" * 255
+    validated = tools.validate_call(
+        "propose_cards", {"cards": [{"term": term, "meaning": "sample"}]}, settings
+    )
+    session = Mock()
+    limiter = Mock(spec=RateLimiter)
+    create = Mock(side_effect=AssertionError("write must not run"))
+    monkeypatch.setattr(mcp_routes, "set_query_budget", lambda *_a, **_kw: None)
+    monkeypatch.setattr(mcp_routes, "create_pending_proposal", create)
+
+    output = mcp_routes._execute_propose_cards(
+        session,
+        owner_id=42,
+        arguments=validated,
+        deadline=monotonic() + 5.0,
+        settings=settings,
+        limiter=limiter,
+        request_id="req-nfc",
+    )
+
+    assert output == {"error": "invalid_tool_call"}
+    session.rollback.assert_called_once()
+    create.assert_not_called()
+    limiter.peek.assert_not_called()
+    limiter.consume.assert_not_called()

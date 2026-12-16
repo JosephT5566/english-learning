@@ -189,6 +189,59 @@ def test_mcp_propose_cards_saves_pending_proposal_without_touching_learning_tabl
     assert len(set(row.idempotency_keys)) == 3
 
 
+def test_mcp_propose_cards_splits_readonly_and_writable_transactions_under_rls(
+    api_client, migrated_database_engine, monkeypatch
+):
+    from app.assistant import mcp_routes
+
+    headers = access_headers(api_client, "fixture-token")
+    observed = []
+    transactions = []
+    real_propose = mcp_routes.propose_cards
+    real_create = mcp_routes.create_pending_proposal
+
+    def wrapped_propose(session, owner_id, arguments):
+        transactions.append(session.get_transaction())
+        observed.append(
+            (
+                "propose_cards",
+                session.execute(text("SHOW transaction_read_only")).scalar_one(),
+                session.execute(text("SELECT current_user")).scalar_one(),
+            )
+        )
+        return real_propose(session, owner_id, arguments)
+
+    def wrapped_create(session, owner_id, deck_id, drafts, warnings, settings):
+        transactions.append(session.get_transaction())
+        observed.append(
+            (
+                "create_pending_proposal",
+                session.execute(text("SHOW transaction_read_only")).scalar_one(),
+                session.execute(text("SELECT current_user")).scalar_one(),
+            )
+        )
+        return real_create(session, owner_id, deck_id, drafts, warnings, settings)
+
+    monkeypatch.setattr(mcp_routes, "propose_cards", wrapped_propose)
+    monkeypatch.setattr(mcp_routes, "create_pending_proposal", wrapped_create)
+
+    result = call_tool(
+        api_client, headers, "propose_cards", propose_args([card("harbor")])
+    )
+
+    assert result["isError"] is False
+    assert observed == [
+        ("propose_cards", "on", "app_rls_test"),
+        ("create_pending_proposal", "off", "app_rls_test"),
+    ]
+    assert len(transactions) == 2
+    read_tx, write_tx = transactions
+    assert read_tx is not None and write_tx is not None
+    assert read_tx is not write_tx
+    assert read_tx.is_active is False
+    assert pending_count(migrated_database_engine) == 1
+
+
 @pytest.mark.parametrize(
     ("arguments", "expected_code"),
     [
@@ -216,6 +269,10 @@ def test_mcp_propose_cards_saves_pending_proposal_without_touching_learning_tabl
             propose_args([card("harbor", example_translation="translation only")]),
             "invalid_tool_call",
         ),
+        (
+            propose_args([card("\u0958" * 255)]),
+            "invalid_tool_call",
+        ),
     ],
     ids=[
         "owner_id_extra",
@@ -224,6 +281,7 @@ def test_mcp_propose_cards_saves_pending_proposal_without_touching_learning_tabl
         "over_20_cards",
         "bad_part_of_speech",
         "example_translation_without_sentence",
+        "nfc_expanded_term_over_max_length",
     ],
 )
 def test_mcp_propose_cards_rejects_invalid_arguments_without_writes(
@@ -875,7 +933,10 @@ def test_mcp_propose_cards_db_write_failure_returns_tool_unavailable_without_lea
     try:
         with caplog.at_level(logging.DEBUG):
             failed = call_tool(
-                api_client, headers, "propose_cards", propose_args([card("harbor")])
+                api_client,
+                headers,
+                "propose_cards",
+                propose_args([card("PRIVATE_TERM", "PRIVATE_MEANING")]),
             )
     finally:
         with engine.begin() as connection:
@@ -890,6 +951,8 @@ def test_mcp_propose_cards_db_write_failure_returns_tool_unavailable_without_lea
     for output in (json.dumps(failed), captured.out, captured.err, caplog.text):
         assert "PRIVATE_SQL" not in output
         assert "INSERT INTO pending_card_proposals" not in output
+        assert "PRIVATE_TERM" not in output
+        assert "PRIVATE_MEANING" not in output
 
     # Failed write must not have consumed the 1-token budget.
     recovered = call_tool(
