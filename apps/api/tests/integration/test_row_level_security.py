@@ -32,7 +32,7 @@ pytestmark = [
 
 
 def seed_owner(engine: Engine) -> int:
-    """Seed all eleven tables as the owner, respecting composite foreign keys."""
+    """Seed all owner tables as the owner, respecting composite foreign keys."""
 
     owner = insert_user(engine)
     deck = insert_deck(engine, owner_id=owner)
@@ -105,6 +105,17 @@ def seed_owner(engine: Engine) -> int:
                 INSERT INTO card_embeddings
                     (owner_id, card_id, model_version, content_hash, state)
                 VALUES (:owner, :card, 'rls-test', repeat('a', 64), 'pending')
+            """),
+            params,
+        )
+        connection.execute(
+            text("""
+                INSERT INTO pending_card_proposals
+                    (owner_id, deck_id, drafts, idempotency_keys, warnings,
+                     content_hash, status, created_at, expires_at)
+                VALUES (:owner, :deck, '[{"term":"test","meaning":"sample"}]',
+                        ARRAY[CAST(:key AS uuid)], '[]', repeat('a', 64),
+                        'pending', now(), now() + interval '7 days')
             """),
             params,
         )
@@ -189,6 +200,21 @@ def assert_insert_denied(connection: Connection, table: Table, row: dict) -> Non
         connection.execute(table.insert().values(**values))
     assert caught.value.orig.sqlstate == "42501"
     assert "row-level security policy" in str(caught.value.orig)
+
+
+def test_proposal_writes_reject_valid_foreign_owner_and_deck(rls_data):
+    engine, (owner_a, owner_b), tables, rows = rls_data
+    table = tables["pending_card_proposals"]
+    foreign = rows[table.name][owner_a]
+    with restricted_connection(engine, owner_b) as connection:
+        assert_insert_denied(connection, table, {**foreign, "id": uuid4()})
+        with pytest.raises(DBAPIError) as caught, connection.begin_nested():
+            connection.execute(
+                table.update()
+                .where(table.c.owner_id == owner_b)
+                .values(owner_id=owner_a, deck_id=foreign["deck_id"])
+            )
+        assert caught.value.orig.sqlstate == "42501"
 
 
 @pytest.mark.parametrize("name", RLS_TABLES)

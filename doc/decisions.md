@@ -1438,3 +1438,12 @@ example or term without offering a retry. A card revealed while loading keeps
 its original content and can still show a late failure on return to the front.
 Guest review, consent prompts and unavailable or unconfigured generation stay
 unchanged.
+
+## 2026-12-16: Store pending card proposals separately (#158 PR A)
+
+Use owner RLS on `pending_card_proposals` and cascade deletion with the target deck.
+Derive handling from any matching card creation key for that owner, including partial
+confirmation. This depends on another table, so serialize creation per owner and check
+for an active deck and content match before enforcing the cap (default 50). Compute
+expiry at creation from the configured TTL (default 7 days). Expired rows remain stored
+and leave the pending set without a cleanup job. Proposal creation writes no learning data.

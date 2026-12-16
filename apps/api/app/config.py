@@ -201,6 +201,8 @@ class Settings(BaseSettings):
     assistant_max_history_card_refs: Annotated[int, Field(ge=0, le=200)] = 40
     assistant_max_tool_calls: Annotated[int, Field(ge=1, le=10)] = 3
     assistant_tool_limit: Annotated[int, Field(ge=1, le=20)] = 10
+    pending_proposal_ttl_seconds: Annotated[int, Field(ge=1, le=2592000)] = 604800
+    pending_proposal_max_per_owner: Annotated[int, Field(ge=1, le=10000)] = 50
     search_rate_limit_per_user: Annotated[int, Field(ge=0, le=10000)] = 30
     search_rate_limit_window_seconds: Annotated[int, Field(ge=1, le=86400)] = 60
     mcp_tool_rate_limit_per_user: Annotated[int, Field(ge=0, le=10000)] = 60

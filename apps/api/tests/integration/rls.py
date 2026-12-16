@@ -24,6 +24,7 @@ RLS_TABLES = (
     "confirmed_import_mappings",
     "card_embeddings",
     *DIALOGUE_TABLES,
+    "pending_card_proposals",
 )
 
 
