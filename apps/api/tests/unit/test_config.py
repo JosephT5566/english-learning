@@ -15,6 +15,8 @@ from app.main import create_app
 
 CONFIG_ENVIRONMENT_VARIABLES = (
     "APP_ENV",
+    "PENDING_PROPOSAL_TTL_SECONDS",
+    "PENDING_PROPOSAL_MAX_PER_OWNER",
     "LOG_LEVEL",
     "DATABASE_URL",
     "DATABASE_CONNECT_TIMEOUT_SECONDS",
@@ -306,3 +308,36 @@ def test_due_dialogue_budget_bounds(monkeypatch, seconds):
     else:
         with pytest.raises(ConfigurationError, match="DUE_DIALOGUE_BUDGET_SECONDS"):
             load_settings()
+
+
+def test_pending_proposal_defaults() -> None:
+    settings = load_settings()
+    assert settings.pending_proposal_ttl_seconds == 604800
+    assert settings.pending_proposal_max_per_owner == 50
+
+
+@pytest.mark.parametrize(
+    ("name", "maximum"),
+    [
+        ("PENDING_PROPOSAL_TTL_SECONDS", 2592000),
+        ("PENDING_PROPOSAL_MAX_PER_OWNER", 10000),
+    ],
+)
+@pytest.mark.parametrize("value", ["0", "above_maximum", "invalid-input"])
+def test_pending_proposal_invalid_setting(monkeypatch, name, maximum, value):
+    monkeypatch.setenv(name, str(maximum + 1) if value == "above_maximum" else value)
+    with pytest.raises(ConfigurationError) as caught:
+        load_settings()
+    assert (
+        str(caught.value)
+        == f"Invalid configuration for {name}; check its type and allowed value."
+    )
+
+
+@pytest.mark.parametrize("ttl,cap", [(1, 10000), (2592000, 1)])
+def test_pending_proposal_setting_bounds(monkeypatch, ttl, cap):
+    monkeypatch.setenv("PENDING_PROPOSAL_TTL_SECONDS", str(ttl))
+    monkeypatch.setenv("PENDING_PROPOSAL_MAX_PER_OWNER", str(cap))
+    settings = load_settings()
+    assert settings.pending_proposal_ttl_seconds == ttl
+    assert settings.pending_proposal_max_per_owner == cap

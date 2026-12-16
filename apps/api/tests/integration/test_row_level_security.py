@@ -32,7 +32,7 @@ pytestmark = [
 
 
 def seed_owner(engine: Engine) -> int:
-    """Seed all eleven tables as the owner, respecting composite foreign keys."""
+    """Seed all owner tables as the owner, respecting composite foreign keys."""
 
     owner = insert_user(engine)
     deck = insert_deck(engine, owner_id=owner)
@@ -105,6 +105,17 @@ def seed_owner(engine: Engine) -> int:
                 INSERT INTO card_embeddings
                     (owner_id, card_id, model_version, content_hash, state)
                 VALUES (:owner, :card, 'rls-test', repeat('a', 64), 'pending')
+            """),
+            params,
+        )
+        connection.execute(
+            text("""
+                INSERT INTO pending_card_proposals
+                    (owner_id, deck_id, drafts, idempotency_keys, warnings,
+                     content_hash, status, created_at, expires_at)
+                VALUES (:owner, :deck, '[{"term":"test","meaning":"sample"}]',
+                        ARRAY[CAST(:key AS uuid)], '[]', repeat('a', 64),
+                        'pending', now(), now() + interval '7 days')
             """),
             params,
         )
