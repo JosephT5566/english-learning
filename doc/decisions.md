@@ -1480,7 +1480,7 @@ database-level 50-proposal owner cap. Newly created proposals emit one allowlist
 `warning_count`) with no `owner_id`, draft content, token, or email; deduplication hits do
 not emit a second created event.
 
-## 2026-12-16: Expose pending card proposal REST endpoints (#158 PR C)
+## 2026-12-17: Expose pending card proposal REST endpoints (#158 PR C)
 
 `apps/api/app/pending_proposal_routes.py` adds three authenticated, owner-scoped REST
 endpoints bound through `CurrentUserDependency` and RLS (`database_session`):

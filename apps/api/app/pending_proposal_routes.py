@@ -71,36 +71,33 @@ def _build_proposal(
     session: Session,
     owner_id: int,
     row: Row,
-    deck_terms_cache: dict[UUID, dict[str, list[str]]],
+    deck_terms_cache: dict[UUID, dict[str, list[str]]] | None = None,
 ) -> CardProposal:
     try:
         drafts = CardDrafts.model_validate({"cards": row.drafts}).cards
         keys = row.idempotency_keys
         if not isinstance(keys, (list, tuple)) or len(keys) != len(drafts):
-            raise _corrupt_proposal_error()
+            raise ValueError("corrupt proposal idempotency keys")
         cards = [
             CardProposalItem(idempotency_key=key, fields=fields)
             for key, fields in zip(keys, drafts, strict=True)
         ]
-    except ApiError:
-        raise
+        if len({item.idempotency_key for item in cards}) != len(cards):
+            raise ValueError("duplicate proposal idempotency keys")
     except (ValidationError, TypeError, ValueError):
         raise _corrupt_proposal_error() from None
 
     deck_id = row.deck_id
-    existing_by_term = deck_terms_cache.get(deck_id)
-    if existing_by_term is None:
+    if deck_terms_cache is None:
         existing_by_term = load_active_deck_terms(session, owner_id, deck_id)
-        deck_terms_cache[deck_id] = existing_by_term
+    else:
+        existing_by_term = deck_terms_cache.get(deck_id)
+        if existing_by_term is None:
+            existing_by_term = load_active_deck_terms(session, owner_id, deck_id)
+            deck_terms_cache[deck_id] = existing_by_term
     warnings = [
         CardProposalWarning.model_validate(warning)
-        for warning in duplicate_term_warnings(
-            session,
-            owner_id,
-            deck_id,
-            drafts,
-            existing_by_term=existing_by_term,
-        )
+        for warning in duplicate_term_warnings(drafts, existing_by_term)
     ]
     return CardProposal(
         proposal_id=row.proposal_id,
@@ -136,7 +133,7 @@ def get_card_proposal(
     row = get_pending_proposal(session, user.id, proposal_id)
     if row is None:
         raise _proposal_not_found()
-    return _build_proposal(session, user.id, row, {})
+    return _build_proposal(session, user.id, row)
 
 
 @router.post("/{proposal_id}/dismiss", status_code=status.HTTP_204_NO_CONTENT)

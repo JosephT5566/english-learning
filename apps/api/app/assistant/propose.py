@@ -105,29 +105,21 @@ def load_active_deck_terms(session, owner_id, deck_id) -> dict[str, list[str]]:
 
 
 def duplicate_term_warnings(
-    session,
-    owner_id,
-    deck_id,
-    drafts,
-    *,
-    existing_by_term: dict[str, list[str]] | None = None,
+    drafts, existing_by_term: dict[str, list[str]]
 ) -> list[dict]:
-    existing = (
-        existing_by_term
-        if existing_by_term is not None
-        else load_active_deck_terms(session, owner_id, deck_id)
-    )
     counts = Counter(normalize_term(card.term) for card in drafts)
     return [
         {
             "code": "duplicate_term",
             "term": card.term,
             "draft_index": index,
-            "existing_card_ids": list(existing.get(normalize_term(card.term), ())),
+            "existing_card_ids": list(
+                existing_by_term.get(normalize_term(card.term), ())
+            ),
         }
         for index, card in enumerate(drafts)
         if counts[normalize_term(card.term)] > 1
-        or existing.get(normalize_term(card.term))
+        or existing_by_term.get(normalize_term(card.term))
     ]
 
 
@@ -171,7 +163,9 @@ def propose_cards(session, owner_id, arguments):
             }
         deck = deck_summary(rows[0])
 
-    warnings = duplicate_term_warnings(session, owner_id, deck["id"], drafts)
+    warnings = duplicate_term_warnings(
+        drafts, load_active_deck_terms(session, owner_id, deck["id"])
+    )
     return ProposalResult(deck=deck, drafts=drafts, warnings=warnings)
 
 

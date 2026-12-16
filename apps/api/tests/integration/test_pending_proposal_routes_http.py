@@ -2,12 +2,16 @@
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from threading import Barrier, Event
+from time import monotonic, sleep
 from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import main
@@ -783,3 +787,277 @@ def test_invalid_stored_draft_fails_revalidation_without_leaking_content(
         assert body["error"]["code"] in {"internal_error", "service_unavailable"}
         assert UUID(body["error"]["request_id"])
         assert sentinel not in response.text
+
+
+def test_concurrent_dismiss_returns_204_for_both_and_marks_proposal_dismissed(
+    api_client, migrated_database_engine
+):
+    engine = migrated_database_engine
+    headers_a = access_headers(api_client, "fixture-token")
+    owner_a = owner_id(engine, "fixture-google-subject")
+    proposal_id, _ = seed_proposal(
+        engine,
+        owner_a,
+        FIXTURE_DECK_ID,
+        [make_draft("concurrent-dismiss")],
+        api_client.app.state.settings,
+    )
+    counts_before = snapshot_counts(engine)
+    cards_before = snapshot_learning_cards(engine)
+
+    barrier = Barrier(2)
+    locked, release = Event(), Event()
+
+    def pause_after_dismiss_update(
+        connection, cursor, statement, parameters, context, many
+    ):
+        if "UPDATE pending_card_proposals" in statement:
+            locked.set()
+            assert release.wait(timeout=10)
+
+    def dismiss():
+        barrier.wait(timeout=10)
+        return api_client.post(
+            f"/v1/card-proposals/{proposal_id}/dismiss", headers=headers_a
+        )
+
+    app_engine = api_client.app.state.database_engine
+    event.listen(app_engine, "after_cursor_execute", pause_after_dismiss_update)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(dismiss), pool.submit(dismiss)]
+            try:
+                assert locked.wait(timeout=5)
+                deadline = monotonic() + 5
+                with engine.connect().execution_options(
+                    isolation_level="AUTOCOMMIT"
+                ) as connection:
+                    while monotonic() < deadline:
+                        blocked = connection.execute(
+                            text("""
+                                SELECT count(*) FROM pg_stat_activity
+                                WHERE datname = current_database()
+                                  AND wait_event_type = 'Lock'
+                                  AND query LIKE '%UPDATE pending_card_proposals%'
+                            """)
+                        ).scalar_one()
+                        if blocked:
+                            break
+                        sleep(0.01)
+                    else:
+                        pytest.fail(
+                            "Expected second dismiss to wait on the proposal row lock"
+                        )
+            finally:
+                release.set()
+            responses = [future.result(timeout=10) for future in futures]
+    finally:
+        event.remove(app_engine, "after_cursor_execute", pause_after_dismiss_update)
+
+    assert [response.status_code for response in responses] == [204, 204]
+    assert [response.content for response in responses] == [b"", b""]
+    row = proposal_status_row(engine, proposal_id)
+    assert row["status"] == "dismissed"
+    assert row["dismissed_at"] is not None
+    assert snapshot_counts(engine) == counts_before
+    assert snapshot_learning_cards(engine) == cards_before
+
+
+def test_foreign_read_and_dismiss_of_already_dismissed_proposal_return_non_disclosing_404(
+    api_client, migrated_database_engine
+):
+    engine = migrated_database_engine
+    headers_a = access_headers(api_client, "fixture-token")
+    headers_b = access_headers(api_client, "attacker-token")
+    owner_a = owner_id(engine, "fixture-google-subject")
+
+    proposal_id, _ = seed_proposal(
+        engine,
+        owner_a,
+        FIXTURE_DECK_ID,
+        [make_draft("dismissed-private-term")],
+        api_client.app.state.settings,
+    )
+    dismissed = api_client.post(
+        f"/v1/card-proposals/{proposal_id}/dismiss", headers=headers_a
+    )
+    assert dismissed.status_code == 204
+    assert dismissed.content == b""
+
+    row_before = proposal_status_row(engine, proposal_id)
+    assert row_before["status"] == "dismissed"
+    assert row_before["dismissed_at"] is not None
+    proposals_before = snapshot_pending_proposals(engine)
+    cards_before = snapshot_learning_cards(engine)
+
+    foreign_read = normalized_not_found_error(
+        api_client.get(f"/v1/card-proposals/{proposal_id}", headers=headers_b)
+    )
+    missing_read = normalized_not_found_error(
+        api_client.get(f"/v1/card-proposals/{uuid4()}", headers=headers_b)
+    )
+    foreign_dismiss = normalized_not_found_error(
+        api_client.post(f"/v1/card-proposals/{proposal_id}/dismiss", headers=headers_b)
+    )
+    missing_dismiss = normalized_not_found_error(
+        api_client.post(f"/v1/card-proposals/{uuid4()}/dismiss", headers=headers_b)
+    )
+    assert foreign_read == missing_read == foreign_dismiss == missing_dismiss
+
+    row_after = proposal_status_row(engine, proposal_id)
+    assert row_after["status"] == row_before["status"] == "dismissed"
+    assert row_after["dismissed_at"] == row_before["dismissed_at"]
+    assert snapshot_pending_proposals(engine) == proposals_before
+    assert snapshot_learning_cards(engine) == cards_before
+
+
+def test_multi_deck_list_isolates_duplicate_warnings_and_lists_archived_deck_proposal(
+    api_client, migrated_database_engine
+):
+    engine = migrated_database_engine
+    headers_a = access_headers(api_client, "fixture-token")
+    owner_a = owner_id(engine, "fixture-google-subject")
+    settings = api_client.app.state.settings
+    now = db_now(engine)
+
+    deck_2 = insert_deck(engine, owner_id=owner_a)
+    archived_deck = insert_deck(engine, owner_id=owner_a)
+
+    deck_1_card_id = insert_card(
+        engine, owner_a, FIXTURE_DECK_ID, term="cross-deck-term"
+    )
+    insert_card(engine, owner_a, archived_deck, term="archived-deck-term")
+
+    deck_1_proposal_id, _ = seed_proposal(
+        engine,
+        owner_a,
+        FIXTURE_DECK_ID,
+        [make_draft("cross-deck-term")],
+        settings,
+        now=now - timedelta(minutes=3),
+    )
+    deck_2_proposal_id, _ = seed_proposal(
+        engine,
+        owner_a,
+        deck_2,
+        [make_draft("cross-deck-term")],
+        settings,
+        now=now - timedelta(minutes=2),
+    )
+    archived_deck_proposal_id, _ = seed_proposal(
+        engine,
+        owner_a,
+        archived_deck,
+        [make_draft("archived-deck-term")],
+        settings,
+        now=now - timedelta(minutes=1),
+    )
+
+    with engine.begin() as connection:
+        connection.execute(
+            text("""
+                UPDATE learning_decks
+                SET archived_at = CURRENT_TIMESTAMP
+                WHERE id = :deck_id
+            """),
+            {"deck_id": archived_deck},
+        )
+
+    listed = api_client.get("/v1/card-proposals", headers=headers_a)
+    assert listed.status_code == 200
+    items = listed.json()["items"]
+    assert [UUID(item["proposal_id"]) for item in items] == [
+        deck_1_proposal_id,
+        deck_2_proposal_id,
+        archived_deck_proposal_id,
+    ]
+
+    deck_1_item, deck_2_item, archived_item = items
+    assert deck_1_item["deck_id"] == FIXTURE_DECK_ID
+    assert deck_1_item["warnings"] == [
+        {
+            "code": "duplicate_term",
+            "term": "cross-deck-term",
+            "draft_index": 0,
+            "existing_card_ids": [str(deck_1_card_id)],
+        }
+    ]
+    assert deck_2_item["deck_id"] == str(deck_2)
+    assert deck_2_item["warnings"] == []
+    assert archived_item["deck_id"] == str(archived_deck)
+    assert archived_item["warnings"] == []
+
+    read_archived = api_client.get(
+        f"/v1/card-proposals/{archived_deck_proposal_id}", headers=headers_a
+    )
+    assert read_archived.status_code == 200
+    assert read_archived.json() == archived_item
+
+
+def test_corrupt_idempotency_keys_return_sanitized_500_without_leaking_content(
+    api_client, migrated_database_engine
+):
+    engine = migrated_database_engine
+    headers_a = access_headers(api_client, "fixture-token")
+    owner_a = owner_id(engine, "fixture-google-subject")
+    sentinel_a = "SECRET_DUPLICATE_KEY_TERM_A"
+    sentinel_b = "SECRET_DUPLICATE_KEY_TERM_B"
+
+    proposal_id, _ = seed_proposal(
+        engine,
+        owner_a,
+        FIXTURE_DECK_ID,
+        [make_draft(sentinel_a), make_draft(sentinel_b)],
+        api_client.app.state.settings,
+    )
+
+    # Length mismatch is prevented at the DB layer by ck_pending_card_proposals_key_count
+    # (and covered at the route layer in tests/unit/test_pending_proposal_routes.py).
+    with pytest.raises(IntegrityError) as caught, engine.begin() as connection:
+        connection.execute(
+            text("""
+                UPDATE pending_card_proposals
+                SET idempotency_keys = :keys
+                WHERE id = :id
+            """),
+            {"id": proposal_id, "keys": [uuid4()]},
+        )
+    assert caught.value.orig.sqlstate == "23514"
+
+    # Duplicate keys pass the DB cardinality check and must fail route revalidation.
+    dup_key = uuid4()
+    with engine.begin() as connection:
+        connection.execute(
+            text("""
+                UPDATE pending_card_proposals
+                SET idempotency_keys = :keys
+                WHERE id = :id
+            """),
+            {"id": proposal_id, "keys": [dup_key, dup_key]},
+        )
+
+    for path in ("/v1/card-proposals", f"/v1/card-proposals/{proposal_id}"):
+        response = api_client.get(path, headers=headers_a)
+        assert response.status_code == 500
+        body = response.json()
+        assert set(body) == {"error"}
+        assert body["error"]["code"] == "internal_error"
+        assert body["error"]["retryable"] is False
+        assert UUID(body["error"]["request_id"])
+        assert sentinel_a not in response.text
+        assert sentinel_b not in response.text
+        assert str(dup_key) not in response.text
+
+
+def test_unknown_query_parameter_on_list_returns_unsupported_filter(api_client):
+    headers_a = access_headers(api_client, "fixture-token")
+
+    response = api_client.get("/v1/card-proposals?owner_id=1", headers=headers_a)
+
+    assert response.status_code == 400
+    body = response.json()
+    assert set(body) == {"error"}
+    assert body["error"]["code"] == "unsupported_filter"
+    assert body["error"]["retryable"] is False
+    assert body["error"]["details"] == {"filters": ["owner_id"]}
+    assert UUID(body["error"]["request_id"])
