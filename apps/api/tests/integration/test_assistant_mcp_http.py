@@ -39,6 +39,7 @@ PROTOCOL_VERSION = "2026-07-28"
 DECK_FILTER = {"deck_id": FIXTURE_DECK_ID, "target_language": "en"}
 ENGLISH = {"target_language": "en"}
 READ_TOOLS = {"search_cards", "get_due_cards", "get_review_stats"}
+ALLOWLIST_TOOLS = READ_TOOLS | {"propose_cards"}
 VECTOR = [1.0] + [0.0] * (DIMENSIONS - 1)
 
 
@@ -106,7 +107,7 @@ def assert_auth_error(response, status, code):
         assert response.headers["www-authenticate"] == "Bearer"
 
 
-def test_mcp_lists_only_read_tools_and_preserves_openapi_and_rest(mcp_client):
+def test_mcp_lists_allowlisted_tools_and_preserves_openapi_and_rest(mcp_client):
     health = mcp_client.get("/health/live")
     assert health.status_code == 200
     assert health.json() == {"status": "ok"}
@@ -114,9 +115,18 @@ def test_mcp_lists_only_read_tools_and_preserves_openapi_and_rest(mcp_client):
 
     headers = access_headers(mcp_client, "fixture-token")
     tools = rpc_result(rpc(mcp_client, "tools/list", headers))["tools"]
-    assert len(tools) == len(READ_TOOLS)
-    assert {tool["name"] for tool in tools} == READ_TOOLS
-    assert all(tool["annotations"]["readOnlyHint"] is True for tool in tools)
+    by_name = {tool["name"]: tool for tool in tools}
+    assert len(tools) == len(ALLOWLIST_TOOLS)
+    assert set(by_name) == ALLOWLIST_TOOLS
+    assert "ask_clarification" not in by_name
+    for name in READ_TOOLS:
+        assert by_name[name]["annotations"]["readOnlyHint"] is True
+    assert by_name["propose_cards"]["annotations"] == {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    }
 
 
 @pytest.mark.parametrize("method", ["tools/list", "tools/call"])
