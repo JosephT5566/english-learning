@@ -1479,3 +1479,29 @@ database-level 50-proposal owner cap. Newly created proposals emit one allowlist
 `mcp_proposal_created` operational event (`request_id`, `proposal_id`, `card_count`,
 `warning_count`) with no `owner_id`, draft content, token, or email; deduplication hits do
 not emit a second created event.
+
+## 2026-12-17: Expose pending card proposal REST endpoints (#158 PR C)
+
+`apps/api/app/pending_proposal_routes.py` adds three authenticated, owner-scoped REST
+endpoints bound through `CurrentUserDependency` and RLS (`database_session`):
+`GET /v1/card-proposals`, `GET /v1/card-proposals/{proposal_id}`, and
+`POST /v1/card-proposals/{proposal_id}/dismiss`. No endpoint creates cards; browser
+confirmation in PR D will submit the returned `{idempotency_key, fields}` items to the
+existing `POST /v1/decks/{deck_id}/cards/bulk` route. GenAI consent is not required, and
+none of the routes write `learning_cards`, `review_states`, or `card_embeddings`.
+
+Read and list reuse the single `_STILL_PENDING` SQL predicate in `pending_proposals.py`
+via `list_pending_proposals` and `get_pending_proposal`. Each response revalidates stored
+drafts with `CardDrafts`/`CardFields` (returning a sanitized `500 internal_error` without
+leaking stored content if a row is corrupt) and recomputes `duplicate_term` warnings at
+read time using shared helpers extracted from `app/assistant/propose.py`, ignoring the
+stored `warnings` snapshot. Missing, foreign, dismissed-on-read, expired, and handled
+proposals return the same non-disclosing `404 card_proposal_not_found` envelope.
+
+`POST /v1/card-proposals/{proposal_id}/dismiss` keeps `dismiss_pending_proposal` strictly
+for still-pending transitions and uses an owner-scoped `is_dismissed_proposal` check on a
+zero-row update so repeat dismiss of an already dismissed proposal (even after expiry)
+returns idempotent `204` without altering `dismissed_at`, while foreign, missing, expired,
+or handled pending proposals return `404 card_proposal_not_found`. OpenAPI and generated
+TypeScript contracts are updated to publish `CardProposalList`, `CardProposal`,
+`CardProposalItem`, and `CardProposalWarning`, reusing the shared `CardFields` component.
