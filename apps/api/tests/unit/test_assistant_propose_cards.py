@@ -10,8 +10,8 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.assistant import tools
-from app.assistant.loop import FINAL_ANSWER_SYSTEM, SYSTEM, PendingAnswer, run_assistant
+from app.assistant import loop, tools
+from app.assistant.loop import SYSTEM, AssistantResponse, PendingAnswer, run_assistant
 from app.assistant.sse import stream_events
 from app.config import Settings
 from app.generation import GenerationResult, parse_vertex_response
@@ -132,7 +132,8 @@ def test_valid_proposal_allowlist_readonly_rollback_and_log(count, capsys):
     assert isinstance(pending, PendingAnswer)
     assert provider.generate.call_count == 1
     assert pending.request.tools_disabled
-    assert pending.request.system == FINAL_ANSWER_SYSTEM
+    assert pending.request.system == SYSTEM
+    assert not hasattr(loop, "FINAL_ANSWER_SYSTEM")
     assert len(pending.parts) == 1
     part = pending.parts[0]
     assert (part["id"], part["type"]) == ("p1", "card_proposal")
@@ -216,18 +217,23 @@ def test_invalid_proposals_consume_step_without_terminal(changes, error, capsys)
 def test_optional_deck_resolution_terminal_and_bounded(size, capsys):
     decks = [{**DECK, "id": str(uuid4())} for _ in range(size)]
     _, execute = session_tools(decks=decks)
-    pending, provider = run(calls(("propose_cards", {"cards": [CARD]})), execute)
-    assert isinstance(pending, PendingAnswer)
-    assert pending.request.tools_disabled
+    result, provider = run(calls(("propose_cards", {"cards": [CARD]})), execute)
     provider.generate.assert_called_once()
-    output = pending.request.contents[-1]["parts"][0]["functionResponse"]["response"]
     if size == 1:
+        assert isinstance(result, PendingAnswer)
+        assert result.request.tools_disabled
+        assert result.request.system == SYSTEM
+        output = result.request.contents[-1]["parts"][0]["functionResponse"]["response"]
         assert output["status"] == "ok"
-        assert pending.parts[0]["payload"]["deck"] == decks[0]
+        assert result.parts[0]["payload"]["deck"] == decks[0]
     else:
-        assert output == {"status": "needs_deck", "decks": decks[:20]}
-        assert len(pending.parts) == 1
-        question = pending.parts[0]
+        assert isinstance(result, AssistantResponse)
+        assert result.stop_reason == "completed"
+        assert result.reply == ""
+        assert result.tool_calls[0].result_code == "needs_deck"
+        assert result.tool_calls[0].counts == {"deck_option_count": min(size, 20)}
+        assert len(result._parts) == 1
+        question = result._parts[0]
         assert question["type"] == "clarification_question"
         assert question["payload"]["purpose"] == "deck"
         assert question["payload"]["allow_free_text"] is False

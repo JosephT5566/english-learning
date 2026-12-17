@@ -833,7 +833,7 @@ describe("assistant page composer and consent", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     expect(api.streamAssistantReply.mock.calls[1][0][1]).toEqual({
       role: "assistant",
-      content: "The reply was interrupted.",
+      content: question.question,
       parts: [{ type: "clarification_question", ...question }],
     });
     await waitFor(() =>
@@ -979,6 +979,127 @@ describe("assistant page composer and consent", () => {
     finish?.();
     await screen.findByText("Before expiry. After expiry.");
     expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+  });
+
+  it("AT-6: renders a clarification-only turn without extra prose and sends clean history on deck selection", async () => {
+    const deckQuestion = {
+      question_id: "30000000-0000-4000-8000-000000000201",
+      question: "Which deck should these drafts use?",
+      options: [
+        {
+          id: "40000000-0000-4000-8000-000000000201",
+          label: "阿喬日文",
+          deck_id: "50000000-0000-4000-8000-000000000201",
+        },
+        {
+          id: "40000000-0000-4000-8000-000000000202",
+          label: "English",
+          deck_id: "50000000-0000-4000-8000-000000000202",
+        },
+      ],
+      allow_free_text: false,
+      purpose: "deck" as const,
+    };
+    api.streamAssistantReply
+      .mockImplementationOnce(async (_messages, _ontext, _signal, options) => {
+        options.onPart({
+          id: "p1",
+          type: "clarification_question",
+          payload: deckQuestion,
+        });
+        return { stop: "completed", tools: [] };
+      })
+      .mockImplementationOnce(async (_messages, ontext) => {
+        ontext("Prepared your drafts.");
+        return { stop: "completed", tools: [] };
+      });
+
+    render(AssistantPage);
+    const input = await screen.findByLabelText("Ask the assistant");
+    await fireEvent.input(input, { target: { value: "add 7 words" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await screen.findByRole("radiogroup", { name: deckQuestion.question });
+    expect(screen.queryByText("Waiting for a reply…")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/This is the final answer turn/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("The reply was interrupted."),
+    ).not.toBeInTheDocument();
+
+    await fireEvent.click(screen.getByRole("radio", { name: "English" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Use this deck" }),
+    );
+    await screen.findByText("Prepared your drafts.");
+
+    const secondMessages = api.streamAssistantReply.mock.calls[1][0];
+    expect(secondMessages[1]).toEqual({
+      role: "assistant",
+      content: deckQuestion.question,
+      parts: [{ type: "clarification_question", ...deckQuestion }],
+    });
+    expect(secondMessages[2]).toEqual({
+      role: "user",
+      content: "English",
+      parts: [
+        {
+          type: "clarification_answer",
+          question_id: deckQuestion.question_id,
+          option_id: deckQuestion.options[1].id,
+          deck_id: deckQuestion.options[1].deck_id,
+        },
+      ],
+    });
+  });
+
+  it("AT-6: scrubs known leaked sentences from prior assistant replies before sending the next turn", async () => {
+    const leaked =
+      "This is the final answer turn. Answer in plain text now, based on available results. If results are missing, state the limitation. Do not call any tools.";
+    const deckQuestion = {
+      question_id: "30000000-0000-4000-8000-000000000203",
+      question: "Which deck should these drafts use?",
+      options: [
+        {
+          id: "40000000-0000-4000-8000-000000000203",
+          label: "English",
+          deck_id: "50000000-0000-4000-8000-000000000203",
+        },
+      ],
+      allow_free_text: false,
+      purpose: "deck" as const,
+    };
+    api.streamAssistantReply
+      .mockImplementationOnce(async (_messages, ontext, _signal, options) => {
+        ontext(`${leaked}\nPlease pick a deck.`);
+        options.onPart({
+          id: "p1",
+          type: "clarification_question",
+          payload: deckQuestion,
+        });
+        return { stop: "completed", tools: [] };
+      })
+      .mockImplementationOnce(async (_messages, ontext) => {
+        ontext("Done.");
+        return { stop: "completed", tools: [] };
+      });
+
+    render(AssistantPage);
+    const input = await screen.findByLabelText("Ask the assistant");
+    await fireEvent.input(input, { target: { value: "add 7 words" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByRole("radiogroup", { name: deckQuestion.question });
+
+    await fireEvent.click(screen.getByRole("radio", { name: "English" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Use this deck" }),
+    );
+    await screen.findByText("Done.");
+
+    const secondMessages = api.streamAssistantReply.mock.calls[1][0];
+    expect(secondMessages[1].content).toBe("Please pick a deck.");
+    expect(secondMessages[1].content).not.toContain(leaked);
   });
 });
 

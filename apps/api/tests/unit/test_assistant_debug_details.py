@@ -426,7 +426,7 @@ def test_prepare_final_carries_previous_steps_and_reason(
     first, reason, status, tool_names
 ):
     pending, provider = run(
-        [first], Mock(return_value=needs_deck()), prepare_final=True
+        [first], Mock(return_value=successful_proposal()), prepare_final=True
     )
     assert isinstance(pending, PendingAnswer)
     provider.generate.assert_called_once()
