@@ -53,6 +53,24 @@ export type HistoryTurn = {
 export const historyCharacterLimit = 12000;
 const historyMessageLimit = 20;
 const historyCardRefLimit = 40;
+const leakedAssistantSentences = [
+  "This is the final answer turn. Answer in plain text now, based on available results. If results are missing, state the limitation. Do not call any tools.",
+  "No tools are available in this final turn. Please review the previous clarification history and tool states for evidence.",
+];
+
+function scrubLeakedSentences(text: string): string {
+  let cleaned = text;
+  for (const sentence of leakedAssistantSentences) {
+    const escaped = sentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    cleaned = cleaned
+      .replace(new RegExp(`^[ \\t]*${escaped}[ \\t]*(?:\\r?\\n|$)`, "gm"), "")
+      .replace(
+        new RegExp(`([ \\t]*)${escaped}([ \\t]*)`, "g"),
+        (_, before: string, after: string) => (before && after ? " " : ""),
+      );
+  }
+  return cleaned === text ? text : cleaned.trim();
+}
 
 export function requestMessages(
   turns: HistoryTurn[],
@@ -73,16 +91,22 @@ export function requestMessages(
   let refs = 0;
   const seenProposals = new Set<string>();
   for (const turn of turns.toReversed()) {
+    const scrubbedReply = scrubLeakedSentences(turn.reply);
+    const hasReply = Boolean(scrubbedReply.trim());
     if (
-      (!turn.complete || !turn.reply.trim()) &&
+      (!turn.complete || !hasReply) &&
       !turn.proposalStates?.length &&
       !turn.clarificationQuestions?.length &&
       !turn.clarificationAnswer
     )
       continue;
-    const content = turn.reply.trim()
-      ? turn.reply
-      : "The reply was interrupted.";
+    const content = hasReply
+      ? scrubbedReply
+      : turn.clarificationQuestions?.length
+        ? turn.clarificationQuestions.map((item) => item.question).join("\n")
+        : turn.proposalStates?.length
+          ? "Proposed card drafts."
+          : "The reply was interrupted.";
     const cardIds = [...new Set(turn.cardIds)].slice(0, historyCardRefLimit);
     const assistant: AssistantMessage = {
       role: "assistant",

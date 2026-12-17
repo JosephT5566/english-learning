@@ -40,10 +40,6 @@ Use tool results as evidence; explain unavailable data without inventing it.
 Answer the user's question concisely in their language. On the final step tools are disabled;
 summarize available evidence or explain the limitation. Never expose private reasoning.
 """
-FINAL_ANSWER_SYSTEM = SYSTEM + (
-    "This is the final answer turn. Answer in plain text now, based on available results. "
-    "If results are missing, state the limitation. Do not call any tools."
-)
 FALLBACK = "I could not complete this request within the assistant limits. Please try a narrower question."
 
 
@@ -382,7 +378,7 @@ def run_assistant(
             check_budget(deadline, cancelled)
             remaining = deadline - time.monotonic()
             req = GenerationRequest(
-                system=FINAL_ANSWER_SYSTEM if prepare_final and final else SYSTEM,
+                system=SYSTEM,
                 data={},
                 contents=deepcopy(contents),
                 tools=deepcopy(
@@ -481,6 +477,7 @@ def run_assistant(
                 break
             contents.append({"role": "model", "parts": deepcopy(result.parts)})
             responses = []
+            clarification_completed = False
             too_many = len(calls) > settings.assistant_max_tool_calls
             # Reject the whole oversized batch. Do not execute a permitted prefix.
             for c in calls:
@@ -534,6 +531,11 @@ def run_assistant(
                             )
                             if part is not None:
                                 parts.append(part)
+                                if (
+                                    prepare_final
+                                    and part["type"] == "clarification_question"
+                                ):
+                                    clarification_completed = True
                         except ApiError as error:
                             if prepare_final and error.code == "genai_consent_required":
                                 raise
@@ -561,6 +563,10 @@ def run_assistant(
                     function_response["id"] = c["id"]
                 responses.append({"functionResponse": function_response})
             contents.append({"role": "user", "parts": responses})
+            if clarification_completed:
+                reply, stop_reason, status = "", "completed", "completed"
+                final_reason = "terminal_tool"
+                break
             status = "tools_processed"
         except GenerationFailure as failure:
             if failure.code == "provider_timeout":
@@ -616,7 +622,7 @@ def run_assistant(
         for part in parts
         if part["type"] == "clarification_question"
     ]
-    if fallback_questions:
+    if fallback_questions and not prepare_final:
         reply = "\n\n".join([*fallback_questions, reply])
     response = AssistantResponse(
         reply=reply,

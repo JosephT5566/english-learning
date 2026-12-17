@@ -876,7 +876,11 @@ trimmed, case-folded terms within the proposal and against active cards in that
 deck. Proposals never write or persist drafts. The model receives only status,
 an unsigned correlation UUID, resolved deck id, card count and warnings.
 Registry metadata limits this tool to one call per turn and makes `ok` and
-`needs_deck` terminal, handing off to the tools-disabled final answer. The prompt
+`needs_deck` terminal. On the SSE `prepare_final` path, `ok` hands off to a
+tools-disabled final answer using `SYSTEM`, while `needs_deck` (and successful
+`ask_clarification`) return `AssistantResponse` immediately with the server-built
+`clarification_question` part and `stop_reason="completed"`, skipping a second
+model call. The JSON route retains its in-loop final step. The prompt
 allows proposals, forbids claiming saves or inventing sources/dates, and asks for
 a deck rather than guessing after `needs_deck`. A successful proposal logs only
 request/proposal ids and card/warning counts.
@@ -1003,9 +1007,11 @@ The existing tool budget and final-step disabling remain.
 `parts.py` builds `clarification_question` from successful asks or the server's
 `needs_deck` result. Deck options contain only owner-checked active deck ids from
 that result, at most twenty; term/scope options have at most four and no deck ids.
-Question parts precede deltas under `parts.v1`. Without negotiation the server
-supplies deterministic numbered question text. `needs_deck` stays terminal;
-there is no title lookup or `list_decks` tool.
+Under `prepare_final=True` (`POST /v1/assistant/messages/stream`), terminal
+clarifications complete immediately without a second provider call: `parts.v1`
+clients receive only the `clarification_question` part and `done`, and clients
+without negotiation receive deterministic numbered question text followed by
+`done`. `needs_deck` stays terminal; there is no title lookup or `list_decks` tool.
 
 `routes.py` extends strict stream history with assistant-only questions and
 user-only answers. Serialized parts share the existing character budget and
