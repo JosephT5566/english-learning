@@ -99,16 +99,19 @@ def test_registry_success_is_terminal_and_does_not_touch_database():
     from unittest.mock import Mock
 
     from app.assistant import tools
+    from app.assistant.loop import AssistantResponse
     from tests.unit.test_assistant_propose_cards import calls, run
 
     spec = tools.model_visible_tools()["ask_clarification"]
     assert (spec.tier, spec.terminal, spec.max_calls_per_turn) == ("propose", True, 1)
     session = Mock()
     execute = tools.SessionTools(session, 1, Settings(_env_file=None), None)
-    pending, provider = run(calls(("ask_clarification", ARGS)), execute)
+    response, provider = run(calls(("ask_clarification", ARGS)), execute)
+    assert isinstance(response, AssistantResponse)
     assert provider.generate.call_count == 1
-    assert pending.request.tools_disabled
-    assert [p["type"] for p in pending.parts] == ["clarification_question"]
+    assert response.stop_reason == "completed"
+    assert response.reply == ""
+    assert [p["type"] for p in response._parts] == ["clarification_question"]
     session.execute.assert_not_called()
     session.rollback.assert_not_called()
     session.commit.assert_not_called()
@@ -138,7 +141,12 @@ def history_questions(count=3, purpose="term"):
 def test_limit_is_not_terminal_then_proposal_or_deck_question(decks):
     from unittest.mock import Mock
 
-    from app.assistant.loop import run_assistant
+    from app.assistant.loop import (
+        SYSTEM,
+        AssistantResponse,
+        PendingAnswer,
+        run_assistant,
+    )
     from app.generation import GenerationResult
     from tests.unit.test_assistant_propose_cards import CARD, calls, session_tools
 
@@ -149,7 +157,7 @@ def test_limit_is_not_terminal_then_proposal_or_deck_question(decks):
         calls(("propose_cards", {"cards": [CARD]})),
         GenerationResult(text="Draft"),
     ]
-    pending = run_assistant(
+    result = run_assistant(
         messages=[*history_questions(), {"role": "user", "content": "go ahead"}],
         settings=Settings(_env_file=None, assistant_max_steps=3),
         provider=provider,
@@ -163,12 +171,17 @@ def test_limit_is_not_terminal_then_proposal_or_deck_question(decks):
     assert second.contents[-1]["parts"][0]["functionResponse"]["response"] == {
         "error": "clarification_limit"
     }
-    assert [c.status for c in pending.tool_calls] == ["invalid_call", "ok"]
-    assert [p["type"] for p in pending.parts] == [
-        "card_proposal" if decks is None else "clarification_question"
-    ]
-    if decks == []:
-        assert pending.parts[0]["payload"]["purpose"] == "deck"
+    assert [c.status for c in result.tool_calls] == ["invalid_call", "ok"]
+    if decks is None:
+        assert isinstance(result, PendingAnswer)
+        assert result.request.system == SYSTEM
+        assert [p["type"] for p in result.parts] == ["card_proposal"]
+    else:
+        assert isinstance(result, AssistantResponse)
+        assert result.stop_reason == "completed"
+        assert result.reply == ""
+        assert [p["type"] for p in result._parts] == ["clarification_question"]
+        assert result._parts[0]["payload"]["purpose"] == "deck"
 
 
 @pytest.mark.parametrize("valid", [True, False])
@@ -244,7 +257,9 @@ def test_sse_question_precedes_first_delta_and_plain_text_numbering(enabled, dec
     import asyncio
     import time
     from types import SimpleNamespace
+    from unittest.mock import Mock
 
+    from app.assistant.loop import AssistantResponse
     from app.assistant.sse import stream_events
     from tests.unit.test_assistant_propose_cards import (
         CARD,
@@ -257,22 +272,25 @@ def test_sse_question_precedes_first_delta_and_plain_text_numbering(enabled, dec
     _, execute = session_tools(
         decks=[DECK, {**DECK, "id": str(uuid4()), "title": "Other"}]
     )
-    pending, _ = run(
+    result, _ = run(
         calls(("propose_cards", {"cards": [CARD]}))
         if deck
         else calls(("ask_clarification", ARGS)),
         execute,
     )
+    assert isinstance(result, AssistantResponse)
 
     async def stream(*args, **kwargs):
         yield SimpleNamespace(text="Reply", usage=None)
+
+    stream_mock = Mock(side_effect=stream)
 
     async def collect():
         return [
             f
             async for f in stream_events(
-                lambda _: pending,
-                SimpleNamespace(stream=stream),
+                lambda _: result,
+                SimpleNamespace(stream=stream_mock),
                 Settings(_env_file=None, assistant_sse_heartbeat_seconds=0),
                 time.monotonic() + 5,
                 "question-test",
@@ -281,17 +299,20 @@ def test_sse_question_precedes_first_delta_and_plain_text_numbering(enabled, dec
         ]
 
     frames = asyncio.run(collect())
+    stream_mock.assert_not_called()
     if enabled:
-        assert [f.name for f in frames] == ["part", "delta", "done"]
+        assert [f.name for f in frames] == ["part", "done"]
         assert frames[0].data["type"] == "clarification_question"
+        assert frames[1].data["stop_reason"] == "completed"
     else:
-        assert [f.name for f in frames] == ["delta", "delta", "done"]
+        assert [f.name for f in frames] == ["delta", "done"]
         assert "1. " + (DECK["title"] if deck else "River") in frames[0].data["text"]
         assert (
             "2. Other" in frames[0].data["text"]
             if deck
             else "Which sense?" in frames[0].data["text"]
         )
+        assert frames[1].data["stop_reason"] == "completed"
 
 
 def test_free_text_instructions_remain_data_and_cannot_enable_write():
@@ -323,8 +344,16 @@ def test_free_text_instructions_remain_data_and_cannot_enable_write():
         execute=SessionTools(session, 1, Settings(_env_file=None), None),
         request_id="injection",
     )
+    # AT-5: unknown/write tool rejected without SQL, and system prompt contains no leaked lines.
+    from app.assistant.loop import SYSTEM
+
     assert result.tool_calls[0].name == "unknown"
     assert result.tool_calls[0].status == "invalid_call"
+    for invocation in provider.generate.call_args_list:
+        req = invocation.args[0]
+        assert req.system == SYSTEM
+        assert "final answer turn" not in req.system.lower()
+        assert "do not call any tools" not in req.system.lower()
     injected = (
         provider.generate.call_args_list[0].args[0].contents[0]["parts"][1]["text"]
     )

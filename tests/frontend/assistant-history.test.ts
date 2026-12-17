@@ -159,7 +159,7 @@ describe("assistant proposal history", () => {
         { role: "user", content: "find cards" },
         {
           role: "assistant",
-          content: "The reply was interrupted.",
+          content: "Proposed card drafts.",
           parts: [state],
         },
         { role: "user", content: "next" },
@@ -278,7 +278,7 @@ describe("clarification history", () => {
     });
     expect(requestMessages([previous], "next")[1]).toEqual({
       role: "assistant",
-      content: "The reply was interrupted.",
+      content: clarification.question,
       parts: [{ type: "clarification_question", ...clarification }],
     });
   });
@@ -365,5 +365,149 @@ describe("pending clarification selection", () => {
     expect(clarificationAnswerFor(turns, newer)).toEqual(answer);
     expect(clarificationAnswerFor(turns, clarification)).toBeUndefined();
     expect(latestUnansweredClarification(turns)).toEqual(clarification);
+  });
+});
+
+const LEAKED_FINAL_TURN =
+  "This is the final answer turn. Answer in plain text now, based on available results. If results are missing, state the limitation. Do not call any tools.";
+const LEAKED_NO_TOOLS =
+  "No tools are available in this final turn. Please review the previous clarification history and tool states for evidence.";
+
+describe("AT-6 clarification placeholder and leaked-instruction scrubbing", () => {
+  it("AT-6: sends clarification question text instead of interrupted placeholder when clarification turn has empty reply", () => {
+    const completedClarification = turn({
+      question: "add 7 words",
+      reply: "",
+      complete: true,
+      clarificationQuestions: [clarification],
+    });
+    const answer = makeClarificationAnswer(clarification, { optionId: ids[1] });
+    const messages = requestMessages(
+      [completedClarification],
+      "English",
+      answer,
+    );
+    expect(messages[1]).toEqual({
+      role: "assistant",
+      content: clarification.question,
+      parts: [{ type: "clarification_question", ...clarification }],
+    });
+    expect(messages[1].content).not.toBe("The reply was interrupted.");
+    expect(messages[1].content).not.toContain(LEAKED_FINAL_TURN);
+    expect(messages[1].content).not.toContain(LEAKED_NO_TOOLS);
+  });
+
+  it("AT-6: scrubs only the two exact known leaked sentences and preserves other assistant text", () => {
+    const turns = [
+      turn({
+        question: "add 7 words",
+        reply: `${LEAKED_FINAL_TURN}\nPlease specify which deck.`,
+        clarificationQuestions: [clarification],
+      }),
+      turn({
+        question: "English",
+        reply: `Here are your notes.\n\n  ${LEAKED_NO_TOOLS}  \nLet me know if you want edits.`,
+      }),
+      turn({
+        question: "again",
+        reply: `${LEAKED_FINAL_TURN} ${LEAKED_NO_TOOLS} Draft ready.`,
+      }),
+      turn({
+        question: "similar text",
+        reply:
+          "This is the final answer turn for your quiz. Do not call any tools lightly.",
+      }),
+    ];
+
+    const messages = requestMessages(turns, "next");
+    const assistantContents = messages
+      .filter((message) => message.role === "assistant")
+      .map((message) => message.content);
+
+    expect(assistantContents).toEqual([
+      "Please specify which deck.",
+      "Here are your notes.\n\nLet me know if you want edits.",
+      "Draft ready.",
+      "This is the final answer turn for your quiz. Do not call any tools lightly.",
+    ]);
+    for (const content of assistantContents) {
+      expect(content).not.toContain(LEAKED_FINAL_TURN);
+      expect(content).not.toContain(LEAKED_NO_TOOLS);
+    }
+  });
+
+  it("AT-6: falls back to neutral non-interrupted content when scrubbing leaves only parts, or skips empty turns without parts", () => {
+    const state = {
+      type: "proposal_state" as const,
+      proposal_id: proposalId,
+      status: "pending" as const,
+      created_card_ids: [],
+    };
+    const turns = [
+      turn({
+        question: "leaked only with no parts",
+        reply: `  ${LEAKED_FINAL_TURN}  `,
+      }),
+      turn({
+        question: "leaked only with deck question",
+        reply: `${LEAKED_FINAL_TURN}\n${LEAKED_NO_TOOLS}`,
+        clarificationQuestions: [clarification],
+      }),
+      turn({
+        question: "leaked only with proposal",
+        reply: LEAKED_NO_TOOLS,
+        proposalStates: [state],
+      }),
+    ];
+
+    const messages = requestMessages(turns, "next");
+    expect(messages).toEqual([
+      { role: "user", content: "leaked only with deck question" },
+      {
+        role: "assistant",
+        content: clarification.question,
+        parts: [{ type: "clarification_question", ...clarification }],
+      },
+      { role: "user", content: "leaked only with proposal" },
+      {
+        role: "assistant",
+        content: "Proposed card drafts.",
+        parts: [state],
+      },
+      { role: "user", content: "next" },
+    ]);
+  });
+
+  it("AT-6: preserves partial leaked-sentence fragments and trims mid-line indentation cleanly", () => {
+    const turns = [
+      turn({
+        question: "partial prefix",
+        reply: "This is the final answer turn.",
+      }),
+      turn({
+        question: "partial suffix",
+        reply: "Do not call any tools.",
+      }),
+      turn({
+        question: "partial second sentence",
+        reply: "No tools are available in this final turn.",
+      }),
+      turn({
+        question: "indented inline leaked sentence",
+        reply: `Line 1.\n  ${LEAKED_FINAL_TURN}  Line 2.`,
+      }),
+    ];
+
+    const messages = requestMessages(turns, "next");
+    const assistantContents = messages
+      .filter((message) => message.role === "assistant")
+      .map((message) => message.content);
+
+    expect(assistantContents).toEqual([
+      "This is the final answer turn.",
+      "Do not call any tools.",
+      "No tools are available in this final turn.",
+      "Line 1.\nLine 2.",
+    ]);
   });
 });

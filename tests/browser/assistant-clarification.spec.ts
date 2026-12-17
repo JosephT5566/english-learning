@@ -358,3 +358,45 @@ test("three locked questions are followed by reply text and the existing draft c
     page.getByRole("radiogroup", { name: deck.question }),
   ).toBeVisible();
 });
+
+test("deck clarification with no delta shows only the picker and sends clean history before proposal", async ({
+  page,
+}) => {
+  const clarificationOnlyStream =
+    event("part", part(deck)) +
+    event("done", { tool_calls: [], stop_reason: "completed", usage: null });
+  const requests = await mockConversation(page, [
+    clarificationOnlyStream,
+    stream([proposal], "Prepared your draft card."),
+  ]);
+
+  const group = page.getByRole("radiogroup", { name: deck.question });
+  await expect(group).toBeVisible();
+  await expect(page.locator(".turn .reply > p")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(
+    "This is the final answer turn",
+  );
+  await expect(page.locator("body")).not.toContainText("Do not call any tools");
+  await expect(page.locator("body")).not.toContainText(
+    "No tools are available in this final turn",
+  );
+
+  await group.getByRole("radio", { name: "Study deck 1", exact: true }).check();
+  await page.getByRole("button", { name: "Use this deck" }).click();
+
+  await expect(page.getByText("Answered: Study deck 1")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Review drafts before adding" }),
+  ).toBeVisible();
+  await expect
+    .poll(() => requests[1]?.messages[1])
+    .toEqual({
+      role: "assistant",
+      content: deck.question,
+      parts: [{ type: "clarification_question", ...deck }],
+    });
+  await expect(page.locator("body")).not.toContainText(
+    "This is the final answer turn",
+  );
+  await expect(page.locator("body")).not.toContainText("Do not call any tools");
+});

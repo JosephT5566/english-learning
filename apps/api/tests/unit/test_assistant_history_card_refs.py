@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.assistant import routes
-from app.assistant.loop import FINAL_ANSWER_SYSTEM
+from app.assistant.loop import SYSTEM
 from app.assistant.tools import TOOL_SCHEMAS
 from app.auth import current_user
 from app.config import Settings
@@ -86,7 +86,7 @@ def test_old_history_generation_request_and_sse_bytes(harness):
     response = harness.client.post(PATH, json=body())
     assert response.status_code == 200
     request = harness.captured[0]
-    assert request.system == FINAL_ANSWER_SYSTEM
+    assert request.system == SYSTEM
     assert request.contents == [
         {
             "role": "model" if m["role"] == "assistant" else "user",

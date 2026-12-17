@@ -328,8 +328,9 @@ def test_omitted_deck_resolves_only_one_owned_active_deck(
         assert events[0][1]["payload"]["deck"] == expected[0]
         assert responses[0]["status"] == "ok"
     else:
-        assert responses == [{"status": "needs_deck", "decks": expected}]
-        assert events[0][0] == "part"
+        assert responses == []
+        assert [name for name, _ in events] == ["part", "done"]
+        assert events[-1][1]["stop_reason"] == "completed"
         question = events[0][1]
         assert question["type"] == "clarification_question"
         assert question["payload"]["purpose"] == "deck"

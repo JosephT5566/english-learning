@@ -1526,3 +1526,32 @@ server derives handled state from committed keys. Explicit Dismiss calls
 `POST /v1/card-proposals/{proposal_id}/dismiss`, removing the proposal on `204` or
 `404 card_proposal_not_found` (with a neutral status notice) and preserving drafts with
 an alert on other errors.
+
+## 2026-12-17: Stop leaking the final-turn instruction after assistant clarification (#148)
+
+Terminal `propose_cards` (`needs_deck`) and `ask_clarification` (`ok`) results on the SSE
+`prepare_final=True` path (`apps/api/app/assistant/loop.py`) now complete immediately by
+returning `AssistantResponse` (`stop_reason="completed"`, `reply=""`, recorded tool summaries,
+and the server-built `clarification_question` part) instead of handing off a `PendingAnswer`
+for a second provider call. `apps/api/app/assistant/sse.py` emits only the `part` and `done`
+frames for `parts.v1` clients (no model text delta and no `FALLBACK`) and preserves the
+deterministic `question_text` delta plus `done` for non-`parts.v1` clients without calling
+`provider.stream`. The JSON route (`POST /v1/assistant/messages`, `prepare_final=False`) keeps
+its existing in-loop behavior.
+
+`FINAL_ANSWER_SYSTEM` is removed from `apps/api/app/assistant/loop.py`. Every remaining final
+text turn (post-proposal summaries and `max_steps` limits) uses `SYSTEM` only, while
+`tools_disabled=True` continues to send `toolConfig.functionCallingConfig.mode = NONE`.
+
+`src/lib/assistant/history.ts` (`requestMessages`) replaces empty assistant replies on turns
+with clarification questions or proposal states using the clarification question text(s) or
+`"Proposed card drafts."` instead of `"The reply was interrupted."` (retaining the interrupted
+placeholder only for answer-only turns with no remaining reply, and skipping empty turns with no
+parts). Before sending the next turn, `requestMessages` also strips only the two exact known
+leaked sentences (with surrounding whitespace) from stored assistant replies while preserving all
+other text, without fuzzy filtering.
+
+By owner decision (2026-12-17), live SSE delta forwarding in `apps/api/app/assistant/sse.py`
+is intentionally not scrubbed (recorded as a documented limitation by AT-2), and the backend
+does not scrub client-supplied assistant history (AT-6 note). Real Vertex evaluation remains
+out of scope and unverified; verification uses offline fakes and mocks only.
