@@ -53,20 +53,35 @@ export type HistoryTurn = {
 export const historyCharacterLimit = 12000;
 const historyMessageLimit = 20;
 const historyCardRefLimit = 40;
-const leakedAssistantSentences = [
+const leakedSentenceMatchers = [
   "This is the final answer turn. Answer in plain text now, based on available results. If results are missing, state the limitation. Do not call any tools.",
   "No tools are available in this final turn. Please review the previous clarification history and tool states for evidence.",
-];
+].map((sentence) => {
+  const escaped = sentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return {
+    sentence,
+    lineRegex: new RegExp(`^[ \\t]*${escaped}[ \\t]*(?:\\r?\\n|$)`, "gm"),
+    inlineRegex: new RegExp(
+      `(?:^([ \\t]*)|([ \\t]*))${escaped}([ \\t]*)`,
+      "gm",
+    ),
+  };
+});
 
 function scrubLeakedSentences(text: string): string {
   let cleaned = text;
-  for (const sentence of leakedAssistantSentences) {
-    const escaped = sentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const { sentence, lineRegex, inlineRegex } of leakedSentenceMatchers) {
+    if (!cleaned.includes(sentence)) continue;
     cleaned = cleaned
-      .replace(new RegExp(`^[ \\t]*${escaped}[ \\t]*(?:\\r?\\n|$)`, "gm"), "")
+      .replace(lineRegex, "")
       .replace(
-        new RegExp(`([ \\t]*)${escaped}([ \\t]*)`, "g"),
-        (_, before: string, after: string) => (before && after ? " " : ""),
+        inlineRegex,
+        (
+          _,
+          _lineIndent: string | undefined,
+          before: string | undefined,
+          after: string,
+        ) => (before && after ? " " : ""),
       );
   }
   return cleaned === text ? text : cleaned.trim();

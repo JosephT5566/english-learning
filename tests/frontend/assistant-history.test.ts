@@ -477,4 +477,37 @@ describe("AT-6 clarification placeholder and leaked-instruction scrubbing", () =
       { role: "user", content: "next" },
     ]);
   });
+
+  it("AT-6: preserves partial leaked-sentence fragments and trims mid-line indentation cleanly", () => {
+    const turns = [
+      turn({
+        question: "partial prefix",
+        reply: "This is the final answer turn.",
+      }),
+      turn({
+        question: "partial suffix",
+        reply: "Do not call any tools.",
+      }),
+      turn({
+        question: "partial second sentence",
+        reply: "No tools are available in this final turn.",
+      }),
+      turn({
+        question: "indented inline leaked sentence",
+        reply: `Line 1.\n  ${LEAKED_FINAL_TURN}  Line 2.`,
+      }),
+    ];
+
+    const messages = requestMessages(turns, "next");
+    const assistantContents = messages
+      .filter((message) => message.role === "assistant")
+      .map((message) => message.content);
+
+    expect(assistantContents).toEqual([
+      "This is the final answer turn.",
+      "Do not call any tools.",
+      "No tools are available in this final turn.",
+      "Line 1.\nLine 2.",
+    ]);
+  });
 });

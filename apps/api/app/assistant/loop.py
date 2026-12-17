@@ -478,6 +478,7 @@ def run_assistant(
             contents.append({"role": "model", "parts": deepcopy(result.parts)})
             responses = []
             clarification_completed = False
+            proposal_completed = False
             too_many = len(calls) > settings.assistant_max_tool_calls
             # Reject the whole oversized batch. Do not execute a permitted prefix.
             for c in calls:
@@ -536,6 +537,8 @@ def run_assistant(
                                     and part["type"] == "clarification_question"
                                 ):
                                     clarification_completed = True
+                                elif part["type"] == "card_proposal":
+                                    proposal_completed = True
                         except ApiError as error:
                             if prepare_final and error.code == "genai_consent_required":
                                 raise
@@ -563,7 +566,7 @@ def run_assistant(
                     function_response["id"] = c["id"]
                 responses.append({"functionResponse": function_response})
             contents.append({"role": "user", "parts": responses})
-            if clarification_completed:
+            if clarification_completed and not proposal_completed:
                 reply, stop_reason, status = "", "completed", "completed"
                 final_reason = "terminal_tool"
                 break

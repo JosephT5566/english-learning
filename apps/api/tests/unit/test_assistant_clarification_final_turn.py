@@ -506,6 +506,16 @@ def test_at7_clarification_completes_without_second_model_call(case, parts_enabl
     assert provider.generate.call_count == 1
     assert result.stop_reason == "completed"
     assert result.reply == ""
+    expected_tool_name = (
+        "propose_cards" if case == "needs_deck" else "ask_clarification"
+    )
+    assert len(result.steps) == 1
+    (step_summary,) = result.steps
+    assert step_summary.step == 1
+    assert step_summary.tools_disabled is False
+    assert step_summary.status == "completed"
+    assert step_summary.final_reason == "terminal_tool"
+    assert step_summary.tool_names == [expected_tool_name]
     assert len(result._parts) == 1
     part = result._parts[0]
     assert part["type"] == "clarification_question"
@@ -531,6 +541,16 @@ def test_at7_clarification_completes_without_second_model_call(case, parts_enabl
         assert [f.name for f in frames] == ["delta", "done"]
         assert frames[0].data == {"text": question_text(part["payload"]) + "\n\n"}
         assert frames[1].data["stop_reason"] == "completed"
+    assert frames[-1].data["steps"] == [
+        {
+            "step": 1,
+            "tools_disabled": False,
+            "status": "completed",
+            "tool_names": [expected_tool_name],
+            "final_reason": "terminal_tool",
+            "usage": None,
+        }
+    ]
 
     all_frame_text = str([f.data for f in frames])
     assert loop.FALLBACK not in all_frame_text
@@ -621,3 +641,74 @@ def test_at8_next_turn_after_deck_clarification_enables_tools_and_proposes_seven
     assert part["type"] == "card_proposal"
     assert part["payload"]["deck"] == en_deck
     assert [draft["term"] for draft in part["payload"]["drafts"]] == SEVEN_TERMS
+
+
+def test_same_step_proposal_and_clarification_keeps_pending_answer_final_turn():
+    """When one step produces both card_proposal and clarification_question, keep PendingAnswer."""
+    _, execute = session_tools()
+    provider = Mock()
+    provider.generate.side_effect = [
+        calls(("propose_cards", proposal()), ("ask_clarification", ARGS))
+    ]
+
+    pending = run_assistant(
+        messages=[{"role": "user", "content": "Add harbor and clarify if needed"}],
+        settings=settings(),
+        provider=provider,
+        execute=execute,
+        request_id="same-step-proposal-and-clarification",
+        prepare_final=True,
+    )
+
+    assert isinstance(pending, PendingAnswer)
+    assert provider.generate.call_count == 1
+    assert pending.request.system == SYSTEM
+    assert pending.request.tools_disabled is True
+    assert pending.final_reason == "terminal_tool"
+    assert [part["type"] for part in pending.parts] == [
+        "card_proposal",
+        "clarification_question",
+    ]
+    assert len(pending.steps) == 1
+    (step_summary,) = pending.steps
+    assert step_summary.step == 1
+    assert step_summary.tools_disabled is False
+    assert step_summary.status == "tools_processed"
+    assert step_summary.tool_names == ["propose_cards", "ask_clarification"]
+
+
+@pytest.mark.parametrize("case", ["needs_deck", "ask_clarification"])
+def test_prepare_final_false_still_prefixes_clarification_question_in_reply(case):
+    """JSON route (prepare_final=False) keeps prefixing clarification question text in reply."""
+    decks = [
+        {"id": str(uuid4()), "title": "阿喬日文", "target_language": "ja"},
+        {"id": str(uuid4()), "title": "English", "target_language": "en"},
+    ]
+    _, execute = _multi_deck_session_tools(decks)
+    first_call = (
+        calls(("propose_cards", {"cards": SEVEN_CARDS}))
+        if case == "needs_deck"
+        else calls(("ask_clarification", ARGS))
+    )
+    provider = Mock()
+    provider.generate.side_effect = [
+        first_call,
+        GenerationResult(text="Pick an option to continue."),
+    ]
+
+    response = run_assistant(
+        messages=[{"role": "user", "content": "Add harbor"}],
+        settings=settings(),
+        provider=provider,
+        execute=execute,
+        request_id=f"json-route-{case}",
+        prepare_final=False,
+    )
+
+    assert isinstance(response, AssistantResponse)
+    assert provider.generate.call_count == 2
+    assert provider.generate.call_args_list[1].args[0].system == SYSTEM
+    assert provider.generate.call_args_list[1].args[0].tools_disabled is True
+    assert response.stop_reason == "completed"
+    expected_prefix = question_text(response._parts[0]["payload"])
+    assert response.reply == f"{expected_prefix}\n\nPick an option to continue."

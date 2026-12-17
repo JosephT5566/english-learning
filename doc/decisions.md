@@ -1546,9 +1546,9 @@ text turn (post-proposal summaries and `max_steps` limits) uses `SYSTEM` only, w
 `src/lib/assistant/history.ts` (`requestMessages`) replaces empty assistant replies on turns
 with clarification questions or proposal states using the clarification question text(s) or
 `"Proposed card drafts."` instead of `"The reply was interrupted."` (retaining the interrupted
-placeholder only for interrupted answer-only turns, and skipping empty turns with no parts).
-Before sending the next turn, `requestMessages` also strips only the two exact known leaked
-sentences (with surrounding whitespace) from stored assistant replies while preserving all
+placeholder only for answer-only turns with no remaining reply, and skipping empty turns with no
+parts). Before sending the next turn, `requestMessages` also strips only the two exact known
+leaked sentences (with surrounding whitespace) from stored assistant replies while preserving all
 other text, without fuzzy filtering.
 
 By owner decision (2026-12-17), live SSE delta forwarding in `apps/api/app/assistant/sse.py`
