@@ -123,6 +123,15 @@ describe("card proposal API client", () => {
         },
       ],
     },
+    {
+      items: [
+        proposalOlder,
+        {
+          ...proposalNewer,
+          proposal_id: proposalOlder.proposal_id,
+        },
+      ],
+    },
   ])(
     "rejects invalid listCardProposals payloads %j as ApiClientError",
     async (payload) => {
@@ -244,6 +253,25 @@ describe("card proposal API client", () => {
       name: "ApiClientError",
       kind: "network",
       retryable: true,
+    });
+  });
+
+  it("rejects unexpected 200 OK from dismissCardProposal as invalid_response", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+
+    await expect(
+      dismissCardProposal(proposalOlder.proposal_id),
+    ).rejects.toMatchObject({
+      name: "ApiClientError",
+      kind: "invalid_response",
     });
   });
 });

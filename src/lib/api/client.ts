@@ -1174,7 +1174,9 @@ export async function listCardProposals(): Promise<CardProposal[]> {
   if (
     !isRecord(data) ||
     !Array.isArray(data.items) ||
-    !data.items.every(isCardProposal)
+    !data.items.every(isCardProposal) ||
+    new Set(data.items.map((item) => item.proposal_id)).size !==
+      data.items.length
   ) {
     throw new ApiClientError(
       "The card proposals response was invalid.",

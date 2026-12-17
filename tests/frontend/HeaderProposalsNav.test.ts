@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Header from "../../src/routes/Header.svelte";
 import { authSession, authNotice, signInOpen } from "$lib/stores/auth";
+import { setPendingProposalsCount } from "$lib/stores/cardProposals";
 import { pendingReviewInfo } from "$lib/review/pending";
 import { pwaUpdate } from "$lib/pwa/register";
 import type { components } from "$lib/api/generated";
@@ -190,5 +191,36 @@ describe("Header pending proposals nav item and badge", () => {
 
     await waitFor(() => expect(inboxLink).toHaveTextContent("1"));
     expect(api.listCardProposals).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not overwrite a newer inbox badge count when an in-flight header count fetch resolves late", async () => {
+    let resolveHeaderFetch!: (items: CardProposal[]) => void;
+    api.listCardProposals.mockReturnValueOnce(
+      new Promise<CardProposal[]>((resolve) => {
+        resolveHeaderFetch = resolve;
+      }),
+    );
+    authSession.set({
+      kind: "authenticated",
+      profile: { id: 1, email: "owner-a@example.test" },
+    });
+
+    render(Header);
+    const inboxLink = await screen.findByRole("link", {
+      name: /^Pending proposals/i,
+    });
+    await waitFor(() => expect(api.listCardProposals).toHaveBeenCalledTimes(1));
+
+    // Simulate the inbox page finishing a mutation and updating the shared count store first.
+    setPendingProposalsCount(1);
+    await waitFor(() => expect(inboxLink).toHaveTextContent("1"));
+
+    // The slower background Header fetch resolves with stale pre-mutation data.
+    resolveHeaderFetch([makeProposal(0), makeProposal(1), makeProposal(2)]);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(inboxLink).toHaveTextContent("1");
+    expect(inboxLink).toHaveAccessibleName("Pending proposals (1)");
   });
 });

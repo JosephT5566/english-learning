@@ -48,7 +48,7 @@
     deckKnown?: boolean;
     deckArchived?: boolean;
     expiresAt?: string;
-    ondismiss?: () => Promise<"dismissed" | "not_found">;
+    ondismiss?: () => Promise<void>;
   } = $props();
   type Row = {
     index: number;
@@ -105,7 +105,9 @@
   const selected = $derived(rows.filter((row) => row.selected && !row.removed));
   const locked = $derived(busy || uncertain);
   const dismissLocked = $derived(
-    busy || (uncertain && !archived) || (source === "inbox" && !$canWrite),
+    busy ||
+      (uncertain && !(source === "inbox" && archived)) ||
+      (source === "inbox" && !$canWrite),
   );
 
   function formatExpiry(iso: string): string {
@@ -125,10 +127,22 @@
     if (fields.pronunciation) parts.push(fields.pronunciation);
     if (fields.romanization) parts.push(fields.romanization);
     if (fields.part_of_speech) parts.push(fields.part_of_speech);
+    if (fields.part_of_speech_detail)
+      parts.push(`type: ${fields.part_of_speech_detail}`);
+    if (fields.target_language_definition)
+      parts.push(`definition: ${fields.target_language_definition}`);
     if (fields.example_sentence) parts.push(fields.example_sentence);
+    if (fields.example_translation)
+      parts.push(`translation: ${fields.example_translation}`);
+    if (fields.example_source) parts.push(`source: ${fields.example_source}`);
+    if (fields.synonyms.length)
+      parts.push(`synonyms: ${fields.synonyms.join(", ")}`);
+    if (fields.antonyms.length)
+      parts.push(`antonyms: ${fields.antonyms.join(", ")}`);
     if (fields.note) parts.push(`note: ${fields.note}`);
     if (fields.supplementary_note)
       parts.push(`extra: ${fields.supplementary_note}`);
+    if (fields.learned_on) parts.push(`learned: ${fields.learned_on}`);
     return parts.join(" · ");
   }
 
@@ -297,6 +311,54 @@
       control.focus();
     }
   }
+  async function handleConfirmError(
+    cause: unknown,
+    submitted: Row[],
+    onDefiniteFailure: () => void,
+  ): Promise<void> {
+    if (!current()) return;
+    uncertain =
+      !(cause instanceof ApiClientError) ||
+      cause.retryable ||
+      cause.kind === "invalid_response" ||
+      cause.kind === "network";
+    if (cause instanceof ApiClientError && cause.code === "deck_archived") {
+      archived = true;
+      uncertain = true;
+      error =
+        "This deck is archived. Cards cannot be added. Your drafts are still here.";
+    } else if (
+      cause instanceof ApiClientError &&
+      cause.code === "validation_failed" &&
+      cause.status === 422
+    ) {
+      uncertain = false;
+      fieldError = validationField(cause, submitted);
+      error = cause.message;
+      if (fieldError) {
+        const row = rows.find((row) => row.index === fieldError?.index);
+        if (row) {
+          editing = row;
+          editTrigger =
+            (document.getElementById(
+              `proposal-${proposal.proposal_id}-edit-${row.index}`,
+            ) as HTMLButtonElement | null) ?? undefined;
+          await highlightField();
+        }
+      }
+    } else {
+      errorTitle = uncertain
+        ? "Result not confirmed"
+        : "Cards were not added";
+      error =
+        cause instanceof Error
+          ? cause.message
+          : "Keep your drafts here and retry the same request.";
+    }
+    if (!uncertain) onDefiniteFailure();
+    await tick();
+    if (!fieldError) alertElement?.focus();
+  }
   async function confirm() {
     if (
       !$canWrite ||
@@ -347,48 +409,9 @@
         await tick();
         resultHeading?.focus();
       } catch (cause) {
-        if (!current()) return;
-        uncertain =
-          !(cause instanceof ApiClientError) ||
-          cause.retryable ||
-          cause.kind === "invalid_response" ||
-          cause.kind === "network";
-        if (cause instanceof ApiClientError && cause.code === "deck_archived") {
-          archived = true;
-          uncertain = true;
-          error =
-            "This deck is archived. Cards cannot be added. Your drafts are still here.";
-        } else if (
-          cause instanceof ApiClientError &&
-          cause.code === "validation_failed" &&
-          cause.status === 422
-        ) {
-          uncertain = false;
-          fieldError = validationField(cause, submitted);
-          error = cause.message;
-          if (fieldError) {
-            const row = rows.find((row) => row.index === fieldError?.index);
-            if (row) {
-              editing = row;
-              editTrigger =
-                (document.getElementById(
-                  `proposal-${proposal.proposal_id}-edit-${row.index}`,
-                ) as HTMLButtonElement | null) ?? undefined;
-              await highlightField();
-            }
-          }
-        } else {
-          errorTitle = uncertain
-            ? "Result not confirmed"
-            : "Cards were not added";
-          error =
-            cause instanceof Error
-              ? cause.message
-              : "Keep your drafts here and retry the same request.";
-        }
-        if (!uncertain) inboxAttempt = null;
-        await tick();
-        if (!fieldError) alertElement?.focus();
+        await handleConfirmError(cause, submitted, () => {
+          inboxAttempt = null;
+        });
       } finally {
         if (current()) busy = false;
       }
@@ -453,54 +476,13 @@
       await tick();
       resultHeading?.focus();
     } catch (cause) {
-      if (!current()) return;
-      uncertain =
-        !(cause instanceof ApiClientError) ||
-        cause.retryable ||
-        cause.kind === "invalid_response" ||
-        cause.kind === "network";
-      if (cause instanceof ApiClientError && cause.code === "deck_archived") {
-        archived = true;
-        uncertain = true;
-        error =
-          "This deck is archived. Cards cannot be added. Your drafts are still here.";
-      } else if (
-        cause instanceof ApiClientError &&
-        cause.code === "validation_failed" &&
-        cause.status === 422
-      ) {
-        uncertain = false;
-        fieldError = validationField(cause, submitted);
-        error = cause.message;
-        if (fieldError) {
-          const row = rows.find((row) => row.index === fieldError?.index);
-          if (row) {
-            editing = row;
-            editTrigger =
-              (document.getElementById(
-                `proposal-${proposal.proposal_id}-edit-${row.index}`,
-              ) as HTMLButtonElement | null) ?? undefined;
-            await highlightField();
-          }
-        }
-      } else {
-        errorTitle = uncertain
-          ? "Result not confirmed"
-          : "Cards were not added";
-        error =
-          cause instanceof Error
-            ? cause.message
-            : "Keep your drafts here and retry the same request.";
-      }
-      if (!uncertain) {
+      await handleConfirmError(cause, submitted, () => {
         try {
           clearPendingAssistantProposal(ownerSubject, proposal.proposal_id);
         } catch {
           /* A stale reservation will fail closed on the next confirmation. */
         }
-      }
-      await tick();
-      if (!fieldError) alertElement?.focus();
+      });
     } finally {
       if (current()) busy = false;
     }
@@ -705,7 +687,8 @@
   >
     <div bind:this={editorElement} class="proposal-editor">
       <p>
-        {proposal.deck.title} · {proposal.deck.target_language.toUpperCase()}
+        {proposal.deck.title}{#if deckKnown}
+          · {proposal.deck.target_language.toUpperCase()}{/if}
       </p>
       {#if fieldError}<p
           class="proposal-error"

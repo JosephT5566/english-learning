@@ -41,9 +41,6 @@ export type CardCreate = components["schemas"]["CardCreate"];
 export type CardUpdate = components["schemas"]["CardUpdate"];
 export type CardBulkCreate = components["schemas"]["CardBulkCreate"];
 export type CardProposal = components["schemas"]["CardProposal"];
-export type CardProposalItem = components["schemas"]["CardProposalItem"];
-export type CardProposalList = components["schemas"]["CardProposalList"];
-export type CardProposalWarning = components["schemas"]["CardProposalWarning"];
 
 export interface Page<T> {
   items: T[];

@@ -625,9 +625,11 @@ describe("Pending card proposals inbox page", () => {
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector("b")).toBeNull();
+    expect(container.querySelector("svg[onload]")).toBeNull();
     expect(container.textContent).toContain(xssTerm);
     expect(container.textContent).toContain(xssMeaning);
     expect(container.textContent).toContain(xssDeckTitle);
+    expect(container.textContent).toContain('<svg onload="window.__xss=1">');
   });
 
   it("renders loading state, empty state, and load error with Retry", async () => {
@@ -726,4 +728,297 @@ describe("Pending card proposals inbox page", () => {
       expect(api.getDeck).not.toHaveBeenCalled();
     },
   );
+
+  it("shows a session-ended prompt when expired with a cached profile and fetches after re-auth as the same owner", async () => {
+    authSession.set({
+      kind: "expired",
+      profile: { id: 1, email: "owner-a@example.test" },
+    });
+
+    render(CardProposalsPage);
+
+    expect(
+      await screen.findByRole("heading", { name: "Session ended" }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Sign in again" })).toBeVisible();
+    expect(screen.queryByText("No pending proposals")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Loading pending proposals/i),
+    ).not.toBeInTheDocument();
+    expect(api.listCardProposals).not.toHaveBeenCalled();
+
+    authSession.set({
+      kind: "authenticated",
+      profile: { id: 1, email: "owner-a@example.test" },
+    });
+
+    await screen.findByText("wander", { selector: "strong" });
+    expect(api.listCardProposals).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a session-ended prompt without hanging on loading when expired with profile null", async () => {
+    authSession.set({ kind: "expired", profile: null });
+
+    render(CardProposalsPage);
+
+    expect(
+      await screen.findByRole("heading", { name: "Session ended" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/Loading pending proposals/i),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("No pending proposals")).not.toBeInTheDocument();
+    expect(api.listCardProposals).not.toHaveBeenCalled();
+  });
+
+  it("keeps loaded proposals visible with disabled actions when the session expires after load", async () => {
+    render(CardProposalsPage);
+    await screen.findByText("wander", { selector: "strong" });
+    expect(api.listCardProposals).toHaveBeenCalledTimes(1);
+
+    authSession.set({
+      kind: "expired",
+      profile: { id: 1, email: "owner-a@example.test" },
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", {
+          name: "Add to Everyday English · 3 cards",
+        }),
+      ).toBeDisabled(),
+    );
+    expect(screen.getByRole("button", { name: /^Dismiss/ })).toBeDisabled();
+    expect(screen.getByText("wander", { selector: "strong" })).toBeVisible();
+    expect(api.listCardProposals).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers cleanly across authenticated -> initializing -> authenticated for the same owner", async () => {
+    render(CardProposalsPage);
+    await screen.findByText("wander", { selector: "strong" });
+    expect(api.listCardProposals).toHaveBeenCalledTimes(1);
+
+    authSession.set({ kind: "initializing" });
+    expect(await screen.findByText(/Loading pending proposals/i)).toBeVisible();
+
+    authSession.set({
+      kind: "authenticated",
+      profile: { id: 1, email: "owner-a@example.test" },
+    });
+
+    await screen.findByText("wander", { selector: "strong" });
+    expect(api.listCardProposals).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders every populated optional CardDraft field inline as plain text before confirmation", async () => {
+    api.listCardProposals.mockResolvedValue([
+      makeProposal({
+        cards: [
+          {
+            idempotency_key: key0,
+            fields: {
+              term: "resilient",
+              meaning: "able to recover quickly",
+              reading: "れじりえんと",
+              pronunciation: "/rɪˈzɪljənt/",
+              romanization: "rejiriento",
+              part_of_speech: "other",
+              part_of_speech_detail: "evaluative adjective",
+              target_language_definition:
+                "<i>able to withstand or recover quickly</i>",
+              example_sentence: "Teams stay resilient during outages.",
+              example_translation: "團隊在停機時仍具韌性。",
+              example_source: "Engineering Handbook 2026",
+              synonyms: ["adaptable", "hardy"],
+              antonyms: ["fragile", "brittle"],
+              note: "Common in incident reviews",
+              supplementary_note: "Pairs with bounce back",
+              learned_on: "2026-12-10",
+            },
+          },
+        ],
+        warnings: [],
+      }),
+    ]);
+
+    const { container } = render(CardProposalsPage);
+    await screen.findByText("resilient", { selector: "strong" });
+
+    expect(container.querySelector("i")).toBeNull();
+    const detail =
+      container.querySelector(".proposal-detail")?.textContent ?? "";
+    expect(detail).toContain("れじりえんと");
+    expect(detail).toContain("/rɪˈzɪljənt/");
+    expect(detail).toContain("rejiriento");
+    expect(detail).toContain("other");
+    expect(detail).toContain("evaluative adjective");
+    expect(detail).toContain("<i>able to withstand or recover quickly</i>");
+    expect(detail).toContain("Teams stay resilient during outages.");
+    expect(detail).toContain("團隊在停機時仍具韌性。");
+    expect(detail).toContain("Engineering Handbook 2026");
+    expect(detail).toContain("adaptable, hardy");
+    expect(detail).toContain("fragile, brittle");
+    expect(detail).toContain("Common in incident reviews");
+    expect(detail).toContain("Pairs with bounce back");
+    expect(detail).toContain("2026-12-10");
+  });
+
+  it("hides fake language in the Edit drawer and preserves Japanese reading and romanization when getDeck fails", async () => {
+    api.getDeck.mockRejectedValueOnce(
+      new ApiClientError("network error", "network", true),
+    );
+    api.listCardProposals.mockResolvedValue([
+      makeProposal({
+        deck_id: japaneseDeckId,
+        cards: [
+          {
+            idempotency_key: key0,
+            fields: {
+              term: "懐かしい",
+              meaning: "nostalgic",
+              reading: "なつかしい",
+              romanization: "natsukashii",
+              synonyms: [],
+              antonyms: [],
+            },
+          },
+        ],
+        warnings: [],
+      }),
+    ]);
+
+    render(CardProposalsPage);
+    await screen.findByText("懐かしい", { selector: "strong" });
+
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Edit 懐かしい" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Unknown deck")).toBeVisible();
+    expect(
+      within(dialog).queryByText(/Unknown deck\s*·/i),
+    ).not.toBeInTheDocument();
+
+    await fireEvent.input(within(dialog).getByLabelText("Meaning"), {
+      target: { value: "fondly nostalgic" },
+    });
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: "Apply draft edits" }),
+    );
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Add to Unknown deck · 1 card" }),
+    );
+
+    await waitFor(() => expect(api.createCards).toHaveBeenCalledTimes(1));
+    expect(api.createCards).toHaveBeenCalledWith(japaneseDeckId, {
+      cards: [
+        {
+          idempotency_key: key0,
+          fields: expect.objectContaining({
+            term: "懐かしい",
+            meaning: "fondly nostalgic",
+            reading: "なつかしい",
+            romanization: "natsukashii",
+          }),
+        },
+      ],
+    });
+  });
+
+  it("maps a 1-card inbox bulk 422 validation_failed error to the offending field", async () => {
+    api.listCardProposals.mockResolvedValue([
+      makeProposal({
+        cards: [
+          {
+            idempotency_key: key0,
+            fields: {
+              term: "boarding pass",
+              meaning: "short",
+              synonyms: [],
+              antonyms: [],
+            },
+          },
+        ],
+        warnings: [],
+      }),
+    ]);
+    api.createCards.mockRejectedValueOnce(
+      new ApiClientError(
+        "Check the highlighted field.",
+        "api",
+        false,
+        422,
+        "validation_failed",
+        undefined,
+        {
+          fields: [
+            {
+              path: ["body", "cards", 0, "fields", "meaning"],
+              message: "Meaning must be more descriptive.",
+            },
+          ],
+        },
+      ),
+    );
+
+    render(CardProposalsPage);
+    await fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Add to Everyday English · 1 card",
+      }),
+    );
+
+    const meaningInput = await screen.findByLabelText("Meaning");
+    expect(meaningInput).toHaveAttribute("aria-invalid", "true");
+    expect(meaningInput).toHaveFocus();
+    expect(screen.getByText("Meaning must be more descriptive.")).toBeVisible();
+  });
+
+  it("sends only one request on double-click Confirm and moves focus to the page notice", async () => {
+    let resolveBulk!: (cards: CardDetail[]) => void;
+    api.createCards.mockReturnValueOnce(
+      new Promise<CardDetail[]>((resolve) => {
+        resolveBulk = resolve;
+      }),
+    );
+
+    render(CardProposalsPage);
+    const confirmButton = await screen.findByRole("button", {
+      name: "Add to Everyday English · 3 cards",
+    });
+
+    await fireEvent.click(confirmButton);
+    await fireEvent.click(confirmButton);
+    expect(api.createCards).toHaveBeenCalledTimes(1);
+
+    resolveBulk([makeCreatedCard("wander", englishDeck, 0)]);
+
+    const status = await screen.findByRole("status");
+    await waitFor(() => expect(status).toHaveFocus());
+    expect(api.createCards).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends only one request on double-click Dismiss and moves focus to the page notice", async () => {
+    let resolveDismiss!: () => void;
+    api.dismissCardProposal.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        resolveDismiss = resolve;
+      }),
+    );
+
+    render(CardProposalsPage);
+    const dismissButton = await screen.findByRole("button", {
+      name: /^Dismiss/,
+    });
+
+    await fireEvent.click(dismissButton);
+    await fireEvent.click(dismissButton);
+    expect(api.dismissCardProposal).toHaveBeenCalledTimes(1);
+
+    resolveDismiss();
+
+    const status = await screen.findByRole("status");
+    await waitFor(() => expect(status).toHaveFocus());
+    expect(api.dismissCardProposal).toHaveBeenCalledTimes(1);
+  });
 });

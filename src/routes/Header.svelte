@@ -7,6 +7,7 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import { authSession, authNotice, signInOpen } from "$lib/stores/auth";
   import {
+    getPendingProposalsCountRevision,
     pendingProposalsCount,
     setPendingProposalsCount,
   } from "$lib/stores/cardProposals";
@@ -95,6 +96,7 @@
       if (nextOwnerId !== proposalCountOwnerId) {
         proposalCountOwnerId = nextOwnerId;
         const request = ++proposalCountRequest;
+        const revision = getPendingProposalsCountRevision();
         void import("$lib/api/client")
           .then(({ listCardProposals }) => listCardProposals())
           .then((items) => {
@@ -102,7 +104,7 @@
               request === proposalCountRequest &&
               proposalCountOwnerId === nextOwnerId
             ) {
-              setPendingProposalsCount(items.length);
+              setPendingProposalsCount(items.length, revision);
             }
           })
           .catch(() => {

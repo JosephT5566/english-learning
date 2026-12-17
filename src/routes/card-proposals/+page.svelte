@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { resolve } from "$app/paths";
   import { authSession, canWrite, signInOpen } from "$lib/stores/auth";
   import { setPendingProposalsCount } from "$lib/stores/cardProposals";
@@ -30,6 +30,7 @@
   let decksById = $state<Record<string, Deck>>({});
   let loadError = $state<ReadErrorCopy | null>(null);
   let notice = $state<InboxNotice | null>(null);
+  let noticeElement = $state<HTMLDivElement>();
 
   let currentOwnerId = $derived(
     $authSession.kind === "authenticated" || $authSession.kind === "expired"
@@ -37,6 +38,8 @@
       : null,
   );
   let loadedOwnerId = $state<number | null>(null);
+  let ownerInitialized = $state(false);
+  let hasLoadedProposals = $state(false);
   let requestSequence = 0;
 
   onDestroy(() => {
@@ -69,6 +72,16 @@
     };
   }
 
+  function inferredLanguage(item: CardProposal): "en" | "ja" {
+    return item.cards.some(
+      (entry) =>
+        Boolean(entry.fields.reading?.trim()) ||
+        Boolean(entry.fields.romanization?.trim()),
+    )
+      ? "ja"
+      : "en";
+  }
+
   function toProposalPayload(
     item: CardProposal,
     deck: Deck | undefined,
@@ -78,11 +91,21 @@
       deck: {
         id: item.deck_id,
         title: deck?.title ?? "Unknown deck",
-        target_language: deck?.target_language ?? "en",
+        target_language: deck?.target_language ?? inferredLanguage(item),
       },
       drafts: item.cards.map((entry) => entry.fields),
       warnings: item.warnings,
     };
+  }
+
+  async function focusNotice(
+    sequence: number,
+    owner: number | null,
+  ): Promise<void> {
+    await tick();
+    if (sequence === requestSequence && owner === currentOwnerId) {
+      noticeElement?.focus();
+    }
   }
 
   async function loadProposals(): Promise<void> {
@@ -116,6 +139,7 @@
       }
 
       proposals = items;
+      hasLoadedProposals = true;
       setPendingProposalsCount(items.length);
       viewState = "ready";
     } catch (cause) {
@@ -130,6 +154,8 @@
     createdCards: CardDetail[],
   ): void {
     const deck = decksById[proposal.deck_id];
+    const sequence = requestSequence;
+    const owner = currentOwnerId;
     proposals = proposals.filter(
       (item) => item.proposal_id !== proposal.proposal_id,
     );
@@ -140,32 +166,29 @@
       createdCards,
       skippedCount: Math.max(0, proposal.cards.length - createdCards.length),
     };
+    void focusNotice(sequence, owner);
   }
 
-  async function handleDismiss(
-    proposalId: string,
-  ): Promise<"dismissed" | "not_found"> {
+  async function handleDismiss(proposalId: string): Promise<void> {
     const owner = currentOwnerId;
     const sequence = requestSequence;
     try {
       await dismissCardProposal(proposalId);
-      if (owner !== currentOwnerId || sequence !== requestSequence)
-        return "dismissed";
+      if (owner !== currentOwnerId || sequence !== requestSequence) return;
       proposals = proposals.filter((item) => item.proposal_id !== proposalId);
       setPendingProposalsCount(proposals.length);
       notice = {
         kind: "dismissed",
         message: "Dismissed. No cards were added.",
       };
-      return "dismissed";
+      void focusNotice(sequence, owner);
     } catch (cause) {
       if (
         cause instanceof ApiClientError &&
         cause.status === 404 &&
         cause.code === "card_proposal_not_found"
       ) {
-        if (owner !== currentOwnerId || sequence !== requestSequence)
-          return "not_found";
+        if (owner !== currentOwnerId || sequence !== requestSequence) return;
         proposals = proposals.filter((item) => item.proposal_id !== proposalId);
         setPendingProposalsCount(proposals.length);
         notice = {
@@ -173,7 +196,8 @@
           message:
             "This proposal was already expired, dismissed, or handled.",
         };
-        return "not_found";
+        void focusNotice(sequence, owner);
+        return;
       }
       throw cause;
     }
@@ -188,6 +212,8 @@
     untrack(() => {
       if (session.kind === "signed-out" || session.kind === "guest") {
         loadedOwnerId = null;
+        ownerInitialized = false;
+        hasLoadedProposals = false;
         requestSequence++;
         proposals = [];
         decksById = {};
@@ -197,22 +223,35 @@
         return;
       }
       if (session.kind === "initializing") {
+        ownerInitialized = false;
         requestSequence++;
         viewState = "loading";
         return;
       }
       if (nextOwner !== loadedOwnerId) {
         loadedOwnerId = nextOwner;
+        ownerInitialized = false;
+        hasLoadedProposals = false;
         requestSequence++;
         proposals = [];
         decksById = {};
         loadError = null;
         notice = null;
-        if (session.kind === "authenticated") {
-          void loadProposals();
-        } else {
+      }
+      if (session.kind === "expired") {
+        if (!hasLoadedProposals) {
+          ownerInitialized = false;
+          requestSequence++;
+          loadError = null;
+        }
+        if (viewState === "loading") {
           viewState = "ready";
         }
+        return;
+      }
+      if (session.kind === "authenticated" && !ownerInitialized) {
+        ownerInitialized = true;
+        void loadProposals();
       }
     });
   });
@@ -251,6 +290,19 @@
         onclick={() => signInOpen.set(true)}>Continue with Google</button
       >
     </section>
+  {:else if $authSession.kind === "expired" && !hasLoadedProposals}
+    <section class="read-state">
+      <h2>Session ended</h2>
+      <p>
+        Sign in again with Google to view and manage your pending card
+        proposals.
+      </p>
+      <button
+        type="button"
+        class="primary-button sign-in-action"
+        onclick={() => signInOpen.set(true)}>Sign in again</button
+      >
+    </section>
   {:else if viewState === "loading"}
     <section class="read-state" aria-live="polite">
       Loading pending proposals…
@@ -259,7 +311,13 @@
     <ReadError {...loadError} onretry={loadProposals} />
   {:else}
     {#if notice}
-      <div class="inbox-notice" role="status" aria-live="polite">
+      <div
+        class="inbox-notice"
+        role="status"
+        aria-live="polite"
+        tabindex="-1"
+        bind:this={noticeElement}
+      >
         {#if notice.kind === "committed"}
           <h2>
             Added to {notice.deckTitle} · {notice.createdCards.length}
@@ -344,6 +402,11 @@
     border-radius: 0.85rem;
     background: rgba(255, 255, 255, 0.78);
     color: #20394e;
+  }
+
+  .inbox-notice:focus-visible {
+    outline: 3px solid #4075a680;
+    outline-offset: 2px;
   }
 
   .inbox-notice h2 {
