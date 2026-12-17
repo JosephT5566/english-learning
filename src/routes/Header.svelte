@@ -4,8 +4,12 @@
   import { goto } from "$app/navigation";
   import { signOut, leaveGuestSession, getGuestTimeRemaining } from "$lib/auth";
   import { pendingReviewInfo } from "$lib/review/pending";
-  import { onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { authSession, authNotice, signInOpen } from "$lib/stores/auth";
+  import {
+    pendingProposalsCount,
+    setPendingProposalsCount,
+  } from "$lib/stores/cardProposals";
   import { pwaUpdate } from "$lib/pwa/register";
   import AccountMenu from "$lib/components/AccountMenu.svelte";
   import GoogleAuthButton from "$lib/components/GoogleAuthButton.svelte";
@@ -17,6 +21,7 @@
   import WalletCardsIcon from "@lucide/svelte/icons/wallet-cards";
   import MessageCircleIcon from "@lucide/svelte/icons/message-circle";
   import SearchIcon from "@lucide/svelte/icons/search";
+  import InboxIcon from "@lucide/svelte/icons/inbox";
 
   let language = $derived(
     browser && page.url.searchParams.get("language") === "ja" ? "ja" : "en",
@@ -59,6 +64,53 @@
   let decksPath = $derived(resolve("/decks"));
   let searchPath = $derived(resolve("/search"));
   let assistantPath = $derived(resolve("/assistant"));
+  let cardProposalsPath = $derived(resolve("/card-proposals"));
+  let pendingProposalLabel = $derived(
+    $pendingProposalsCount > 0
+      ? `Pending proposals (${$pendingProposalsCount})`
+      : "Pending proposals",
+  );
+  let pendingProposalBadge = $derived(
+    $pendingProposalsCount > 9
+      ? "9+"
+      : $pendingProposalsCount > 0
+        ? String($pendingProposalsCount)
+        : "",
+  );
+
+  let proposalCountOwnerId: number | null = null;
+  let proposalCountRequest = 0;
+  onDestroy(() => {
+    proposalCountRequest++;
+  });
+  $effect(() => {
+    const session = $authSession;
+    untrack(() => {
+      if (session.kind !== "authenticated") {
+        proposalCountOwnerId = null;
+        proposalCountRequest++;
+        return;
+      }
+      const nextOwnerId = session.profile.id;
+      if (nextOwnerId !== proposalCountOwnerId) {
+        proposalCountOwnerId = nextOwnerId;
+        const request = ++proposalCountRequest;
+        void import("$lib/api/client")
+          .then(({ listCardProposals }) => listCardProposals())
+          .then((items) => {
+            if (
+              request === proposalCountRequest &&
+              proposalCountOwnerId === nextOwnerId
+            ) {
+              setPendingProposalsCount(items.length);
+            }
+          })
+          .catch(() => {
+            // Keep navigation usable if the badge count request fails.
+          });
+      }
+    });
+  });
 </script>
 
 <header>
@@ -116,6 +168,20 @@
             aria-current={page.url.pathname === assistantPath
               ? "page"
               : undefined}><MessageCircleIcon size={20} aria-hidden="true" /></a
+          >
+        </li>
+        <li>
+          <a
+            href={cardProposalsPath}
+            aria-label={pendingProposalLabel}
+            title={pendingProposalLabel}
+            aria-current={page.url.pathname === cardProposalsPath
+              ? "page"
+              : undefined}
+            ><InboxIcon size={20} aria-hidden="true" />{#if pendingProposalBadge}<span
+                class="nav-badge"
+                aria-hidden="true">{pendingProposalBadge}</span
+              >{/if}</a
           >
         </li>
       {/if}
@@ -281,6 +347,7 @@
   }
 
   nav a {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -293,6 +360,24 @@
     transition:
       color 160ms ease-out,
       background-color 160ms ease-out;
+  }
+
+  .nav-badge {
+    position: absolute;
+    top: -3px;
+    right: -2px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #b46b39;
+    color: white;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 13px;
+    text-align: center;
+    box-sizing: border-box;
+    border: 2px solid white;
   }
 
   nav a:hover {
@@ -313,27 +398,30 @@
 
   @media (max-width: 30rem) {
     header {
-      padding-inline: 0.75rem;
-      padding-right: 4.25rem;
+      padding-inline: 0.5rem;
+      padding-right: 3.75rem;
     }
 
     nav {
       width: auto;
+      max-width: 100%;
     }
     ul {
       width: 100%;
     }
     .account-control {
-      right: 0.75rem;
+      right: 0.5rem;
     }
 
     li {
       flex: 1;
+      min-width: 0;
     }
 
     nav a {
       width: 100%;
-      padding-inline: 0.4rem;
+      min-width: 2.25rem;
+      padding-inline: 0.25rem;
     }
   }
 

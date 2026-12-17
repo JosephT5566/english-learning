@@ -272,7 +272,9 @@ describe("Pending card proposals inbox page", () => {
     expect(screen.getByText(/3 pending proposals/i)).toBeVisible();
     expect(screen.getByText(/oldest first/i)).toBeVisible();
     expect(screen.getAllByText(/Everyday English/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/日本語 N3/)).toBeVisible();
+    const japaneseDeckMatches = screen.getAllByText(/日本語 N3/);
+    expect(japaneseDeckMatches.length).toBeGreaterThanOrEqual(2);
+    for (const node of japaneseDeckMatches) expect(node).toBeVisible();
     expect(screen.getAllByText(/Expires/i).length).toBeGreaterThanOrEqual(3);
     expect(screen.getByText("duplicate term")).toBeVisible();
     expect(
@@ -541,7 +543,12 @@ describe("Pending card proposals inbox page", () => {
     );
 
     render(CardProposalsPage);
-    await screen.findByText("Old Travel Phrases", { exact: false });
+    const archivedDeckMatches = await screen.findAllByText(
+      "Old Travel Phrases",
+      { exact: false },
+    );
+    expect(archivedDeckMatches.length).toBeGreaterThanOrEqual(2);
+    for (const node of archivedDeckMatches) expect(node).toBeVisible();
     expect(screen.getByText(/^Archived$/i)).toBeVisible();
 
     await fireEvent.click(
@@ -576,7 +583,9 @@ describe("Pending card proposals inbox page", () => {
     render(CardProposalsPage);
 
     await screen.findByText("wander", { selector: "strong" });
-    expect(screen.getByText(/Unknown deck/i)).toBeVisible();
+    const fallbackDeckMatches = screen.getAllByText(/Unknown deck/i);
+    expect(fallbackDeckMatches.length).toBeGreaterThanOrEqual(2);
+    for (const node of fallbackDeckMatches) expect(node).toBeVisible();
     expect(
       screen.getByRole("button", { name: /Add to Unknown deck · 3 cards/ }),
     ).toBeEnabled();

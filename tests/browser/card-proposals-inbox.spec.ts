@@ -449,5 +449,10 @@ test("second account sees only its own pending proposals", async ({ page }) => {
 
   await expect(page.getByText("owner-b-draft", { exact: true })).toBeVisible();
   await expect(page.getByText("owner-a-draft", { exact: true })).toHaveCount(0);
-  await expect(page.getByText("Owner B Deck", { exact: false })).toBeVisible();
+  await expect(
+    page.getByText("Owner B Deck", { exact: false }).first(),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Add to Owner B Deck · 1 card" }),
+  ).toBeVisible();
 });
