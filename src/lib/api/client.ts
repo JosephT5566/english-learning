@@ -32,6 +32,7 @@ import {
   type CardDetail,
   type CardCreate,
   type CardBulkCreate,
+  type CardProposal,
   type CardSummary,
   type CardSort,
   type CardUpdate,
@@ -1115,4 +1116,87 @@ export function grantGenAIConsent(): Promise<GenAIConsent> {
 
 export function withdrawGenAIConsent(): Promise<GenAIConsent> {
   return requestGenAIConsent("DELETE");
+}
+
+function isCardProposalWarning(
+  value: unknown,
+  draftCount: number,
+): value is CardProposal["warnings"][number] {
+  return (
+    isRecord(value) &&
+    value.code === "duplicate_term" &&
+    typeof value.term === "string" &&
+    typeof value.draft_index === "number" &&
+    Number.isInteger(value.draft_index) &&
+    value.draft_index >= 0 &&
+    value.draft_index < draftCount &&
+    Array.isArray(value.existing_card_ids) &&
+    value.existing_card_ids.every(isUuid)
+  );
+}
+
+function isCardProposal(value: unknown): value is CardProposal {
+  if (
+    !isRecord(value) ||
+    !isUuid(value.proposal_id) ||
+    !isUuid(value.deck_id) ||
+    typeof value.created_at !== "string" ||
+    !Number.isFinite(Date.parse(value.created_at)) ||
+    typeof value.expires_at !== "string" ||
+    !Number.isFinite(Date.parse(value.expires_at)) ||
+    !Array.isArray(value.cards) ||
+    value.cards.length < 1 ||
+    value.cards.length > JSON_CARD_LIMIT ||
+    !Array.isArray(value.warnings)
+  ) {
+    return false;
+  }
+  const seenKeys = new Set<string>();
+  for (const item of value.cards) {
+    if (
+      !isRecord(item) ||
+      !isUuid(item.idempotency_key) ||
+      seenKeys.has(item.idempotency_key) ||
+      !isCardDraft(item.fields)
+    ) {
+      return false;
+    }
+    seenKeys.add(item.idempotency_key);
+  }
+  const draftCount = value.cards.length;
+  return value.warnings.every((warning) =>
+    isCardProposalWarning(warning, draftCount),
+  );
+}
+
+export async function listCardProposals(): Promise<CardProposal[]> {
+  const data = await authenticatedRequest("/v1/card-proposals");
+  if (
+    !isRecord(data) ||
+    !Array.isArray(data.items) ||
+    !data.items.every(isCardProposal) ||
+    new Set(data.items.map((item) => item.proposal_id)).size !==
+      data.items.length
+  ) {
+    throw new ApiClientError(
+      "The card proposals response was invalid.",
+      "invalid_response",
+      true,
+    );
+  }
+  return data.items;
+}
+
+export async function dismissCardProposal(proposalId: string): Promise<void> {
+  const response = await authenticatedResponse(
+    `/v1/card-proposals/${encodeURIComponent(proposalId)}/dismiss`,
+    { method: "POST" },
+  );
+  if (response.status !== 204) {
+    throw new ApiClientError(
+      "The dismiss proposal response was invalid.",
+      "invalid_response",
+      true,
+    );
+  }
 }

@@ -1505,3 +1505,24 @@ returns idempotent `204` without altering `dismissed_at`, while foreign, missing
 or handled pending proposals return `404 card_proposal_not_found`. OpenAPI and generated
 TypeScript contracts are updated to publish `CardProposalList`, `CardProposal`,
 `CardProposalItem`, and `CardProposalWarning`, reusing the shared `CardFields` component.
+
+## 2026-12-17: Pending card proposals inbox frontend (#158 PR D)
+
+Implemented the owner-selected Variant A standalone inbox at `/card-proposals`
+(`src/routes/card-proposals/+page.svelte`) with a sixth private navigation item and
+count badge in `src/routes/Header.svelte`, synced via `src/lib/stores/cardProposals.ts`.
+The nav badge fetches `GET /v1/card-proposals` only while `authSession.kind === "authenticated"`
+and never calls the API when signed out, guest, initializing, or expired, resetting on
+sign-out and refetching on account switch.
+
+`AssistantCardProposal.svelte` is extended with an explicit `source="inbox"` mode rather
+than duplicated. Inbox confirmations always call `createCards`
+(`POST /v1/decks/{deck_id}/cards/bulk`) with the server-issued `idempotency_key` paired
+by original draft index across edit, remove, and deselect—even when only one draft is
+selected—without generating client UUIDs or writing `localStorage`, while keeping in-app
+Assistant chat behavior unchanged. After a successful full or partial confirm, the whole
+proposal is removed locally and the nav count updates without calling dismiss because the
+server derives handled state from committed keys. Explicit Dismiss calls
+`POST /v1/card-proposals/{proposal_id}/dismiss`, removing the proposal on `204` or
+`404 card_proposal_not_found` (with a neutral status notice) and preserving drafts with
+an alert on other errors.

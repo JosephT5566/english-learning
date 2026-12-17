@@ -26,7 +26,12 @@ Last updated: 2026-11-18
 - `src/routes/cards/[cardId]/+page.svelte`: owned card detail with language-relevant fields.
 - `src/routes/search/+page.svelte`: authenticated multilingual keyword search plus an explicit
   English-only semantic mode with coverage and retry states; card navigation remains base-path aware.
-- `src/routes/Header.svelte`: base-path-aware primary navigation used by the shared layout.
+- `src/routes/card-proposals/+page.svelte`: standalone pending card proposals inbox for reviewing,
+  editing, confirming (bulk-only with server keys), and dismissing external assistant proposals.
+- `src/routes/Header.svelte`: base-path-aware primary navigation used by the shared layout, including
+  the private pending-proposals inbox link and authenticated-only count badge.
+- `src/lib/stores/cardProposals.ts`: shared pending-proposal count store synced between `Header.svelte`
+  and the inbox route and cleared on sign-out or account switches.
 - `src/lib/auth.ts`: OIDC callback and exchange, memory-only app access, rotating refresh, cached display profile, cross-tab coordination and sign-out.
 - `src/lib/api/client.ts`: authenticated FastAPI transport, bearer-header handling, response
   validation, and typed errors.
@@ -1124,3 +1129,20 @@ or handled proposals. Each listed or read proposal revalidates stored drafts thr
 item shape (`{idempotency_key, fields}`), recomputes live `duplicate_term` warnings via
 `app/assistant/propose.py` instead of echoing stored `warnings`, requires no GenAI
 consent, and never writes `learning_cards`, `review_states`, or `card_embeddings`.
+
+On the frontend, `src/routes/Header.svelte` adds a sixth private navigation link to
+`/card-proposals` (using `$app/paths.resolve()`) with an accessible count badge (`9+` above 9,
+hidden at 0) backed by `src/lib/stores/cardProposals.ts`. The badge count is fetched through
+`listCardProposals()` in `src/lib/api/client.ts` only while `authSession.kind === "authenticated"`
+(never when signed out, guest, initializing, or expired) and resets on sign-out or account switch.
+`src/routes/card-proposals/+page.svelte` preserves server order (oldest first), deduplicates
+`getDeck()` lookups per distinct `deck_id` with a neutral `"Unknown deck"` fallback on failure,
+renders all proposal and deck strings as plain text without `{@html}`, and reuses
+`AssistantCardProposal.svelte` in `source="inbox"` mode. Inbox confirmations always submit
+`POST /v1/decks/{deck_id}/cards/bulk` via `createCards()` using each selected draft's
+server-issued `idempotency_key` (paired by original index across edits/removals/deselections,
+even for one selected card) without generating client UUIDs or touching `localStorage`; network
+uncertainties lock edits and replay identical keys on retry, while `deck_archived` keeps drafts
+and leaves Dismiss enabled. Successful full or partial confirm removes the proposal locally and
+updates the nav count without calling dismiss; explicit Dismiss calls
+`dismissCardProposal()` and removes the proposal on `204` or `404 card_proposal_not_found`.

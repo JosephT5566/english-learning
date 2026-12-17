@@ -435,6 +435,10 @@ const server = http.createServer((request, response) => {
   }
 
   const parsedUrl = new URL(request.url ?? "/", `http://127.0.0.1:${port}`);
+  if (request.method === "GET" && parsedUrl.pathname === "/v1/card-proposals") {
+    json(response, 200, { items: [] });
+    return;
+  }
   if (
     request.method === "GET" &&
     parsedUrl.pathname === "/v1/me/genai-consent"
