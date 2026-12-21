@@ -562,9 +562,10 @@ test("private 401 retains pending until Google sign-in discards it", async ({
   );
   expect(bytes).not.toBeNull();
   await signInFromMenu(page);
-  await expect(page.getByTestId("session-status")).toContainText(
-    "1 unsent answer was discarded.",
-  );
+  await expect(
+    page.getByRole("link", { name: "Start today’s review" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("session-status")).toHaveCount(0);
   expect(
     await page.evaluate(() => [
       localStorage.getItem("pending_review_submission_v2"),
@@ -574,6 +575,9 @@ test("private 401 retains pending until Google sign-in discards it", async ({
   ).toEqual([null, null, null]);
   await page.getByRole("link", { name: "Start today’s review" }).click();
   await expect(page.getByText("resilient", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("session-status")).toContainText(
+    "1 unsent answer was discarded.",
+  );
   await expect(
     page.getByRole("button", { name: "Retry submission" }),
   ).toHaveCount(0);
