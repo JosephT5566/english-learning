@@ -230,8 +230,10 @@ for (const { state, mode, fromGuest } of [
     if (fromGuest) await chooseGuest(page);
     const before = saved.commands.length;
     await signInAgain(page, fromGuest);
-    await expect(strip(page)).toContainText("1 unsent answer was discarded.");
-    await expect(strip(page)).not.toContainText(/saved answer.*sent/i);
+    await expect(
+      page.getByRole("link", { name: "Start today’s review" }),
+    ).toBeVisible();
+    await expect(strip(page)).toHaveCount(0);
     expect(await pendingStorage(page)).toEqual([null, null]);
     expect(
       await page.evaluate(() =>
@@ -246,6 +248,8 @@ for (const { state, mode, fromGuest } of [
 
     await page.getByRole("link", { name: "Start today’s review" }).click();
     await expect(page.getByText("resilient", { exact: true })).toBeVisible();
+    await expect(strip(page)).toContainText("1 unsent answer was discarded.");
+    await expect(strip(page)).not.toContainText(/saved answer.*sent/i);
     await expect(
       page.getByRole("button", { name: "Retry submission" }),
     ).toHaveCount(0);
@@ -275,7 +279,7 @@ test("sign-out in another tab keeps the current page and offers explicit guest p
   ).toBeNull();
 });
 
-test("allowlist rejection displays the rejected email and keeps the guest choice explicit", async ({
+test("allowlist rejection keeps the homepage signed out and the guest choice explicit without a status strip", async ({
   page,
 }) => {
   await installMockGoogleRedirect(
@@ -287,11 +291,13 @@ test("allowlist rejection displays the rejected email and keeps the guest choice
   await page
     .getByRole("button", { name: "Sign in with Google", exact: true })
     .click();
-  await expect(strip(page)).toContainText("not-allowed@example.invalid");
-  await expect(strip(page)).toContainText("can't open private decks");
   await expect(
-    strip(page).getByRole("button", { name: "Continue as guest", exact: true }),
+    page.locator("main").getByRole("button", {
+      name: "Continue as guest",
+      exact: true,
+    }),
   ).toBeVisible();
+  await expect(strip(page)).toHaveCount(0);
   expect(
     await page.evaluate(() => sessionStorage.getItem("learning_guest_session")),
   ).toBeNull();
@@ -323,10 +329,9 @@ test("guest header has Sign in and menu-only time remaining; Leave guest practic
   ).toBe(saved.pending);
 });
 
-test("legacy Google storage is removed and Session ended appears once without auto-dismiss", async ({
+test("legacy Google storage is removed on homepage without showing a status strip", async ({
   page,
 }) => {
-  await page.clock.install();
   await page.addInitScript(() => {
     if (sessionStorage.getItem("fixture-legacy-once")) return;
     sessionStorage.setItem("fixture-legacy-once", "1");
@@ -334,17 +339,16 @@ test("legacy Google storage is removed and Session ended appears once without au
     localStorage.setItem("gid_exp", "9999999999");
   });
   await page.goto("./");
-  await expect(strip(page)).toContainText("Session ended.");
-  await page.clock.fastForward(60_000);
-  await expect(strip(page)).toContainText("Session ended.");
+  await expect(
+    page.locator("main").getByRole("button", { name: "Continue as guest" }),
+  ).toBeVisible();
+  await expect(strip(page)).toHaveCount(0);
   expect(
     await page.evaluate(() => [
       localStorage.getItem("gid_id_token"),
       localStorage.getItem("gid_exp"),
     ]),
   ).toEqual([null, null]);
-  await page.reload();
-  await expect(strip(page)).toHaveCount(0);
 });
 
 test("pending 24-hour expiry reports once and never extends the saved deadline", async ({
@@ -387,16 +391,13 @@ test("pending 24-hour expiry reports once and never extends the saved deadline",
     { expiry, ownerId: fixtureUserId("success") },
   );
   await page.goto("./");
-  await expect(strip(page)).toContainText(
-    "Saved answers expired and were not sent",
-  );
+  await expect(
+    page.locator("main").getByRole("button", { name: "Continue as guest" }),
+  ).toBeVisible();
+  await expect(strip(page)).toHaveCount(0);
   expect(
     await page.evaluate((key) => localStorage.getItem(key), pendingKey),
   ).toBeNull();
-  await page.reload();
-  await expect(
-    page.getByText("Saved answers expired and were not sent", { exact: true }),
-  ).toHaveCount(0);
 });
 
 test("sign-out warns only when pending answers exist and reports their count", async ({
@@ -419,7 +420,8 @@ test("sign-out warns only when pending answers exist and reports their count", a
     "Signing in with Google again will discard it without sending.",
   );
   await warning.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(strip(page)).toContainText("You signed out on this device.");
+  await expect(page).toHaveURL(/\/$/);
+  await expect(strip(page)).toHaveCount(0);
   expect(
     await page.evaluate((key) => localStorage.getItem(key), pendingKey),
   ).not.toBeNull();
@@ -477,14 +479,10 @@ for (const result of ["wrong-state", "cancelled"] as const) {
       exact: true,
     });
     await signIn.click();
-    await expect(strip(page)).toContainText(
-      result === "cancelled"
-        ? "Sign-in was cancelled."
-        : "Sign-in did not finish.",
-    );
+    await expect(signIn).toBeEnabled();
+    await expect(strip(page)).toHaveCount(0);
     expect(new URL(page.url()).hash).toBe("");
     expect(exchanges).toBe(0);
-    await expect(signIn).toBeEnabled();
     await expect(
       page.locator("main").getByRole("button", { name: "Continue as guest" }),
     ).toBeEnabled();

@@ -12,6 +12,10 @@
   import { registerPwa } from "$lib/pwa/register";
 
   let { children } = $props();
+  let isHome = $derived(
+    page.url.pathname === resolve("/") ||
+      (base !== "" && page.url.pathname === base),
+  );
   onMount(() => {
     const launch = document.getElementById("startup-launch");
     // Reveal the hydrated app after Svelte flushes the restored session state.
@@ -46,7 +50,9 @@
   <a class="skip-link" href="#main-content">Skip to content</a>
 
   <Header />
-  <SessionStatus />
+  {#if !isHome}
+    <SessionStatus />
+  {/if}
 
   <main id="main-content" tabindex="-1">
     {@render children()}
