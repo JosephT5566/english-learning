@@ -119,18 +119,16 @@
           <a href={resolve("/search")}>Search cards</a>
         </nav>
       {:else}
-        <button class="primary-action" onclick={continueAsGuest}
-          >Continue as guest<span aria-hidden="true">→</span></button
-        >
-        {#if guestError}<p class="sign-in-error" role="alert">
-            {guestError}
-          </p>{/if}
-        <p>
-          Practice public cards. Progress is not saved. Guest access lasts 30
-          minutes or until you close this tab.
-        </p>
         <div class="sign-in-block">
           <GoogleAuthButton />
+        </div>
+        <div class="guest-block">
+          <button class="secondary-action" onclick={continueAsGuest}
+            >Continue as guest<span aria-hidden="true">→</span></button
+          >
+          {#if guestError}<p class="sign-in-error" role="alert">
+              {guestError}
+            </p>{/if}
         </div>
       {/if}
     {/if}
@@ -295,8 +293,54 @@
 
   .sign-in-block {
     margin-top: 1.5rem;
-    padding-top: 1.25rem;
-    border-top: 1px solid rgba(64, 117, 166, 0.18);
+  }
+
+  .sign-in-block :global(button) {
+    width: 100%;
+    min-height: 3.25rem;
+    background: white;
+    font-weight: 700;
+    box-shadow: 0 4px 12px rgba(47, 78, 105, 0.08);
+  }
+
+  .guest-block {
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid rgba(64, 117, 166, 0.16);
+  }
+
+  .secondary-action {
+    display: flex;
+    width: 100%;
+    box-sizing: border-box;
+    border: 1px solid rgba(64, 117, 166, 0.3);
+    cursor: pointer;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2rem;
+    min-height: 3rem;
+    padding: 0 1.15rem;
+    border-radius: 0.65rem;
+    color: #315f89;
+    background: rgba(255, 255, 255, 0.55);
+    font-weight: 700;
+    transition:
+      background-color 160ms ease-out,
+      border-color 160ms ease-out;
+  }
+
+  .secondary-action:hover {
+    background: rgba(255, 255, 255, 0.85);
+    border-color: rgba(64, 117, 166, 0.45);
+  }
+
+  .secondary-action:focus-visible {
+    outline: 3px solid rgba(64, 117, 166, 0.45);
+    outline-offset: 2px;
+  }
+
+  .secondary-action span {
+    font-size: 1.15rem;
   }
 
   .sign-in-error {
@@ -325,7 +369,8 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .primary-action {
+    .primary-action,
+    .secondary-action {
       transition: none;
     }
   }

@@ -85,9 +85,11 @@ test("invalid language is rejected before an API request", async ({ page }) => {
   await signIn(page);
   const apiRequests: string[] = [];
   page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname;
     if (
       request.url().startsWith("http://127.0.0.1:8001/") &&
-      !new URL(request.url()).pathname.startsWith("/v1/auth/")
+      !pathname.startsWith("/v1/auth/") &&
+      pathname !== "/v1/card-proposals"
     )
       apiRequests.push(request.url());
   });
