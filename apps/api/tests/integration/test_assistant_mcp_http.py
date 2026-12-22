@@ -435,3 +435,180 @@ def test_mcp_logs_omit_token_query_and_card(
         assert token not in output
         assert "PRIVATE_QUERY" not in output
         assert "PRIVATE_CARD" not in output
+
+
+def _configured_mcp_client(
+    request,
+    monkeypatch,
+    *,
+    allowed_hosts: str | None = None,
+    allowed_origins: str | None = None,
+):
+    if allowed_hosts is None:
+        monkeypatch.delenv("MCP_ALLOWED_HOSTS", raising=False)
+    else:
+        monkeypatch.setenv("MCP_ALLOWED_HOSTS", allowed_hosts)
+    if allowed_origins is None:
+        monkeypatch.delenv("MCP_ALLOWED_ORIGINS", raising=False)
+    else:
+        monkeypatch.setenv("MCP_ALLOWED_ORIGINS", allowed_origins)
+    return request.getfixturevalue("mcp_client")
+
+
+def test_mcp_allowed_hosts_allows_configured_host_and_replaces_localhost_default(
+    request, monkeypatch
+):
+    client = _configured_mcp_client(
+        request, monkeypatch, allowed_hosts='["api.example.test"]'
+    )
+    headers = access_headers(client, "fixture-token")
+
+    allowed = rpc(client, "tools/list", {**headers, "Host": "api.example.test"})
+    assert {tool["name"] for tool in rpc_result(allowed)["tools"]} == ALLOWLIST_TOOLS
+
+    other = rpc(client, "tools/list", {**headers, "Host": "other.example.test"})
+    assert other.status_code == 421
+
+    localhost = rpc(client, "tools/list", headers)
+    assert localhost.status_code == 421
+
+
+def test_mcp_allowed_hosts_allows_localhost_when_explicitly_listed(
+    request, monkeypatch
+):
+    client = _configured_mcp_client(
+        request, monkeypatch, allowed_hosts='["api.example.test","localhost:*"]'
+    )
+    headers = access_headers(client, "fixture-token")
+
+    allowed = rpc(client, "tools/list", {**headers, "Host": "api.example.test"})
+    assert {tool["name"] for tool in rpc_result(allowed)["tools"]} == ALLOWLIST_TOOLS
+
+    localhost = rpc(client, "tools/list", headers)
+    assert {tool["name"] for tool in rpc_result(localhost)["tools"]} == ALLOWLIST_TOOLS
+
+    other = rpc(client, "tools/list", {**headers, "Host": "other.example.test"})
+    assert other.status_code == 421
+
+
+def test_mcp_allowed_hosts_wildcard_port_requires_explicit_port(request, monkeypatch):
+    client = _configured_mcp_client(
+        request, monkeypatch, allowed_hosts='["api.example.test:*"]'
+    )
+    headers = access_headers(client, "fixture-token")
+
+    with_port = rpc(client, "tools/list", {**headers, "Host": "api.example.test:443"})
+    assert {tool["name"] for tool in rpc_result(with_port)["tools"]} == ALLOWLIST_TOOLS
+
+    bare = rpc(client, "tools/list", {**headers, "Host": "api.example.test"})
+    assert bare.status_code == 421
+
+
+def test_mcp_allowed_origins_enforces_configured_origin_and_allows_absent_origin(
+    request, monkeypatch
+):
+    client = _configured_mcp_client(
+        request,
+        monkeypatch,
+        allowed_hosts='["api.example.test"]',
+        allowed_origins='["https://client.example.test"]',
+    )
+    headers = access_headers(client, "fixture-token")
+
+    allowed_origin = rpc(
+        client,
+        "tools/list",
+        {
+            **headers,
+            "Host": "api.example.test",
+            "Origin": "https://client.example.test",
+        },
+    )
+    assert {
+        tool["name"] for tool in rpc_result(allowed_origin)["tools"]
+    } == ALLOWLIST_TOOLS
+
+    foreign_origin = rpc(
+        client,
+        "tools/list",
+        {
+            **headers,
+            "Host": "api.example.test",
+            "Origin": "https://evil.example.test",
+        },
+    )
+    assert foreign_origin.status_code == 403
+
+    no_origin = rpc(client, "tools/list", {**headers, "Host": "api.example.test"})
+    assert {tool["name"] for tool in rpc_result(no_origin)["tools"]} == ALLOWLIST_TOOLS
+
+
+def test_mcp_allowlisted_host_does_not_bypass_authentication(request, monkeypatch):
+    client = _configured_mcp_client(
+        request, monkeypatch, allowed_hosts='["api.example.test"]'
+    )
+    now = auth.auth_clock()
+    monkeypatch.setattr(auth, "auth_clock", lambda: now)
+    exchange = client.post("/v1/auth/session", json={"credential": "fixture-token"})
+    assert exchange.status_code == 200
+    token = exchange.json()["access_token"]
+    valid_headers = {
+        "Authorization": f"Bearer {token}",
+        "Host": "api.example.test",
+    }
+
+    rpc_result(rpc(client, "tools/list", valid_headers))
+
+    missing_auth = rpc(client, "tools/list", {"Host": "api.example.test"})
+    assert_auth_error(missing_auth, 401, "authentication_required")
+
+    invalid_auth = rpc(
+        client,
+        "tools/list",
+        {
+            "Authorization": "Bearer ela_unknown_synthetic_token",
+            "Host": "api.example.test",
+        },
+    )
+    assert_auth_error(invalid_auth, 401, "invalid_authentication")
+
+    now += timedelta(seconds=client.app.state.settings.auth_access_ttl_seconds)
+    expired_auth = rpc(client, "tools/list", valid_headers)
+    assert_auth_error(expired_auth, 401, "access_token_expired")
+
+
+def test_mcp_logs_omit_rejected_transport_headers_with_configured_allowlists(
+    request, capsys, caplog, monkeypatch
+):
+    client = _configured_mcp_client(
+        request,
+        monkeypatch,
+        allowed_hosts='["api.example.test"]',
+        allowed_origins='["https://client.example.test"]',
+    )
+    headers = access_headers(client, "fixture-token")
+    logger = logging.getLogger("mcp.server.transport_security")
+    monkeypatch.setattr(logger, "disabled", False)
+    capsys.readouterr()
+    caplog.clear()
+
+    with caplog.at_level(logging.DEBUG):
+        invalid_host = rpc(
+            client, "tools/list", {**headers, "Host": "PRIVATE_HOST.example"}
+        )
+        invalid_origin = rpc(
+            client,
+            "tools/list",
+            {
+                **headers,
+                "Host": "api.example.test",
+                "Origin": "https://PRIVATE_ORIGIN.example",
+            },
+        )
+    captured = capsys.readouterr()
+
+    assert invalid_host.status_code == 421
+    assert invalid_origin.status_code == 403
+    for output in (captured.out, captured.err, caplog.text):
+        assert "PRIVATE_HOST" not in output
+        assert "PRIVATE_ORIGIN" not in output
