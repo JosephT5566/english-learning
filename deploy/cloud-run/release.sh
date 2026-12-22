@@ -52,6 +52,12 @@ if [[ -n "${GUEST_EXPORT_DECK_ID:-}${GUEST_EXPORT_AUDIENCE:-}${GUEST_EXPORT_SUBJ
   done
   environment_variables+="|GUEST_EXPORT_DECK_ID=${GUEST_EXPORT_DECK_ID}|GUEST_EXPORT_AUDIENCE=${GUEST_EXPORT_AUDIENCE}|GUEST_EXPORT_SUBJECT=${GUEST_EXPORT_SUBJECT}|GUEST_EXPORT_EMAIL=${GUEST_EXPORT_EMAIL}"
 fi
+if [[ -n "${MCP_ALLOWED_HOSTS:-}" ]]; then
+  environment_variables+="|MCP_ALLOWED_HOSTS=${MCP_ALLOWED_HOSTS}"
+fi
+if [[ -n "${MCP_ALLOWED_ORIGINS:-}" ]]; then
+  environment_variables+="|MCP_ALLOWED_ORIGINS=${MCP_ALLOWED_ORIGINS}"
+fi
 readonly environment_variables
 
 gcloud builds submit apps/api \

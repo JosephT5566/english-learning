@@ -7,6 +7,7 @@ from anyio import to_thread
 from mcp import types
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
+from mcp.server.transport_security import TransportSecuritySettings
 
 from app.assistant.tools import (
     AssistantDeadlineExceeded,
@@ -24,6 +25,18 @@ MCP_TOOL_NAMES = frozenset(
         "get_review_stats",
         "propose_cards",
     }
+)
+
+# Matches mcp.server.lowlevel.server.Server.streamable_http_app localhost defaults.
+DEFAULT_MCP_ALLOWED_HOSTS: tuple[str, ...] = (
+    "127.0.0.1:*",
+    "localhost:*",
+    "[::1]:*",
+)
+DEFAULT_MCP_ALLOWED_ORIGINS: tuple[str, ...] = (
+    "http://127.0.0.1:*",
+    "http://localhost:*",
+    "http://[::1]:*",
 )
 
 PROPOSE_ANNOTATIONS = types.ToolAnnotations(
@@ -72,6 +85,27 @@ def tool_result(output: dict) -> types.CallToolResult:
         content=[types.TextContent(type="text", text=json.dumps(output))],
         structured_content=output,
         is_error=is_error,
+    )
+
+
+def build_mcp_transport_security(
+    settings: Settings,
+) -> TransportSecuritySettings | None:
+    """Build SDK transport security settings when MCP allowlists are configured."""
+    if settings.mcp_allowed_hosts is None and settings.mcp_allowed_origins is None:
+        return None
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=list(
+            DEFAULT_MCP_ALLOWED_HOSTS
+            if settings.mcp_allowed_hosts is None
+            else settings.mcp_allowed_hosts
+        ),
+        allowed_origins=list(
+            DEFAULT_MCP_ALLOWED_ORIGINS
+            if settings.mcp_allowed_origins is None
+            else settings.mcp_allowed_origins
+        ),
     )
 
 

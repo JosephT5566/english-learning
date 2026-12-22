@@ -1,6 +1,8 @@
 """Typed, secret-safe application configuration."""
 
+import re
 from enum import StrEnum
+from ipaddress import IPv4Address, IPv6Address
 from typing import Annotated
 from uuid import UUID
 
@@ -27,6 +29,94 @@ DEFAULT_CORS_ALLOWED_ORIGINS = (
     "http://127.0.0.1:5173",
 )
 SECURE_DATABASE_SSL_MODES = frozenset({"verify-ca", "verify-full"})
+_HOSTNAME_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def _validate_mcp_port(port_text: str) -> None:
+    if (
+        not port_text
+        or port_text.startswith("0")
+        or not port_text.isascii()
+        or not port_text.isdigit()
+        or not (1 <= int(port_text) <= 65535)
+    ):
+        raise ValueError("invalid MCP port")
+
+
+def _validate_mcp_host(candidate: str) -> str:
+    host_entry = candidate.strip().lower()
+    if (
+        not host_entry
+        or any(char.isspace() for char in host_entry)
+        or any(char in host_entry for char in "/?#@\\")
+    ):
+        raise ValueError("invalid MCP host")
+
+    wildcard_port = host_entry.endswith(":*")
+    target = host_entry[:-2] if wildcard_port else host_entry
+    if not target or "*" in target:
+        raise ValueError("invalid MCP host")
+
+    if target.startswith("["):
+        closing = target.find("]")
+        if closing == -1:
+            raise ValueError("invalid MCP host")
+        address = target[1:closing]
+        rest = target[closing + 1 :]
+        if "%" in address:
+            raise ValueError("invalid MCP host")
+        try:
+            IPv6Address(address)
+        except ValueError:
+            raise ValueError("invalid MCP host") from None
+        if wildcard_port:
+            if rest:
+                raise ValueError("invalid MCP host")
+        elif rest:
+            if not rest.startswith(":"):
+                raise ValueError("invalid MCP host")
+            _validate_mcp_port(rest[1:])
+        return host_entry
+
+    if "[" in target or "]" in target:
+        raise ValueError("invalid MCP host")
+
+    if ":" in target:
+        if wildcard_port or target.count(":") > 1:
+            raise ValueError("invalid MCP host")
+        hostname, port_text = target.split(":", 1)
+        _validate_mcp_port(port_text)
+    else:
+        hostname = target
+
+    if not hostname or hostname.startswith(".") or hostname.endswith("."):
+        raise ValueError("invalid MCP host")
+
+    try:
+        IPv4Address(hostname)
+    except ValueError:
+        labels = hostname.split(".")
+        if (
+            len(hostname) > 253
+            or all(label.isdigit() for label in labels)
+            or not all(_HOSTNAME_LABEL_RE.fullmatch(label) for label in labels)
+        ):
+            raise ValueError("invalid MCP host") from None
+
+    return host_entry
+
+
+def _validate_mcp_origin(candidate: str) -> str:
+    origin = candidate.strip().lower()
+    if not origin or any(char.isspace() for char in origin) or "://" not in origin:
+        raise ValueError("invalid MCP origin")
+
+    scheme, authority = origin.split("://", 1)
+    if scheme not in {"http", "https"} or not authority:
+        raise ValueError("invalid MCP origin")
+
+    normalized_authority = _validate_mcp_host(authority)
+    return f"{scheme}://{normalized_authority}"
 
 
 class AppEnvironment(StrEnum):
@@ -214,6 +304,8 @@ class Settings(BaseSettings):
     cors_allowed_origins: Annotated[tuple[str, ...], Field(min_length=1)] = (
         DEFAULT_CORS_ALLOWED_ORIGINS
     )
+    mcp_allowed_hosts: tuple[str, ...] | None = None
+    mcp_allowed_origins: tuple[str, ...] | None = None
 
     @field_validator("google_allowed_emails")
     @classmethod
@@ -260,6 +352,36 @@ class Settings(BaseSettings):
         if len(normalized) != len(set(normalized)):
             raise ValueError("must not contain duplicate origins")
         return tuple(normalized)
+
+    @field_validator("mcp_allowed_hosts")
+    @classmethod
+    def require_valid_mcp_hosts(
+        cls, value: tuple[str, ...] | None
+    ) -> tuple[str, ...] | None:
+        """Accept only non-empty, normalized MCP Host allowlist entries."""
+        if value is None:
+            return None
+        if not value:
+            raise ValueError("must not be empty")
+        normalized = tuple(_validate_mcp_host(candidate) for candidate in value)
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("must not contain duplicate hosts")
+        return normalized
+
+    @field_validator("mcp_allowed_origins")
+    @classmethod
+    def require_valid_mcp_origins(
+        cls, value: tuple[str, ...] | None
+    ) -> tuple[str, ...] | None:
+        """Accept only non-empty, normalized MCP Origin allowlist entries."""
+        if value is None:
+            return None
+        if not value:
+            raise ValueError("must not be empty")
+        normalized = tuple(_validate_mcp_origin(candidate) for candidate in value)
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("must not contain duplicate origins")
+        return normalized
 
     @field_validator("database_url")
     @classmethod

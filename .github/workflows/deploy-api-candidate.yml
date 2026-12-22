@@ -53,6 +53,8 @@ jobs:
       GUEST_EXPORT_AUDIENCE: ${{ vars.GUEST_EXPORT_AUDIENCE }}
       GUEST_EXPORT_SUBJECT: ${{ vars.GUEST_EXPORT_SUBJECT }}
       GUEST_EXPORT_EMAIL: ${{ vars.GUEST_EXPORT_EMAIL }}
+      MCP_ALLOWED_HOSTS: ${{ vars.MCP_ALLOWED_HOSTS }}
+      MCP_ALLOWED_ORIGINS: ${{ vars.MCP_ALLOWED_ORIGINS }}
       CONFIRMATION: ${{ inputs.confirmation }}
 
     steps:
@@ -201,6 +203,12 @@ jobs:
           fi
           if [[ -n "${DUE_DIALOGUE_SYNC_COUNT}" ]]; then
             environment_variables+="|DUE_DIALOGUE_SYNC_COUNT=${DUE_DIALOGUE_SYNC_COUNT}"
+          fi
+          if [[ -n "${MCP_ALLOWED_HOSTS}" ]]; then
+            environment_variables+="|MCP_ALLOWED_HOSTS=${MCP_ALLOWED_HOSTS}"
+          fi
+          if [[ -n "${MCP_ALLOWED_ORIGINS}" ]]; then
+            environment_variables+="|MCP_ALLOWED_ORIGINS=${MCP_ALLOWED_ORIGINS}"
           fi
 
           gcloud run deploy "${API_SERVICE}" \
