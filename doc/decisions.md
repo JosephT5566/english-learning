@@ -1555,3 +1555,30 @@ By owner decision (2026-12-17), live SSE delta forwarding in `apps/api/app/assis
 is intentionally not scrubbed (recorded as a documented limitation by AT-2), and the backend
 does not scrub client-supplied assistant history (AT-6 note). Real Vertex evaluation remains
 out of scope and unverified; verification uses offline fakes and mocks only.
+
+## 2026-12-22: Allow configured external MCP clients (#165)
+
+Added optional JSON-array environment variables `MCP_ALLOWED_HOSTS` and
+`MCP_ALLOWED_ORIGINS` in `apps/api/app/config.py`, plus
+`build_mcp_transport_security` and SDK localhost default constants in
+`apps/api/app/assistant/mcp_server.py`, wired into `lifespan` in
+`apps/api/app/main.py` when initializing `mcp_server.streamable_http_app`.
+
+When both variables are unset, `transport_security` is omitted so the MCP SDK
+keeps its fail-safe localhost-only DNS-rebinding defaults in both local and
+production environments. When either variable is configured,
+`TransportSecuritySettings(enable_dns_rebinding_protection=True, ...)` is passed
+explicitly with strict per-dimension replacement (a configured Host or Origin
+list replaces rather than extends the SDK localhost default for that dimension,
+while an unset dimension retains the named SDK localhost default). Configured
+entries are trimmed, lowercased, strictly validated without echoing rejected
+values in `ConfigurationError`, and reject empty lists, duplicate entries, and
+host wildcards outside the SDK's `:*` port suffix.
+
+Access remains limited to non-browser desktop, CLI, and server-to-server clients
+using existing short-lived `ela_` Bearer tokens, account allowlist checks, RLS,
+and per-owner rate limits; `apps/api/app/cors.py` and `apps/api/app/assistant/mcp_routes.py`
+are unchanged, and OAuth 2.1 / long-lived external client auth stays deferred to
+layer 4. `deploy/cloud-run/release.sh` and `.github/workflows/deploy-api-candidate.yml`
+forward `MCP_ALLOWED_HOSTS` and `MCP_ALLOWED_ORIGINS` to Cloud Run only when
+non-empty, preserving the exact existing `--set-env-vars` string when unset.

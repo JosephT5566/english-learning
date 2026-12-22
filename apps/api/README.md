@@ -288,23 +288,39 @@ and [strict release/rollback runbook](../../doc/training/issues/issue-26/runbook
 
 ## MCP endpoint
 
-Use `http://localhost:8000/mcp` with a Streamable HTTP client. Send
-`Authorization: Bearer <app access token>` on every request. Use the `ela_`
-access token issued by `POST /v1/auth/session`. The endpoint applies the same
-authentication and account allowlist rules as the REST API.
+Use `/mcp` (locally `http://localhost:8000/mcp`) with a Streamable HTTP client.
+Send `Authorization: Bearer <app access token>` on every request using the
+short-lived `ela_` access token issued by `POST /v1/auth/session` (15-minute
+default TTL; OAuth 2.1 for long-lived external clients is deferred to layer 4).
+The endpoint applies the same authentication, account allowlist, RLS, and
+per-owner rate-limit rules as the REST API.
 
-The SDK expects an explicit port in localhost `Host` headers. Its default
-DNS-rebinding checks run after authentication, which can return HTTP 401 or 403.
-For authenticated requests, the SDK returns HTTP 421 for a non-local `Host`
-and HTTP 403 for a disallowed `Origin`. Based on the SDK code, a deployed
-hostname such as Cloud Run is expected to receive 421 if it reaches the SDK.
-That behavior still needs deployment verification.
+Transport DNS-rebinding checks run after authentication, which can return HTTP
+401 or 403. For authenticated requests, the SDK returns HTTP 421 for a
+disallowed `Host` and HTTP 403 for a disallowed `Origin`; requests without an
+`Origin` header (typical for desktop, CLI, and server-to-server clients) pass
+the Origin check once `Host` is allowed.
+
+- `MCP_ALLOWED_HOSTS` (optional JSON array of strings): replaces the SDK
+  default Host allowlist (`127.0.0.1:*`, `localhost:*`, `[::1]:*`).
+- `MCP_ALLOWED_ORIGINS` (optional JSON array of strings): replaces the SDK
+  default Origin allowlist (`http://127.0.0.1:*`, `http://localhost:*`,
+  `http://[::1]:*`).
+
+When both variables are unset, the endpoint keeps the SDK localhost-only
+defaults. Each variable strictly replaces its own dimension rather than
+extending the default: setting `MCP_ALLOWED_HOSTS` removes localhost unless
+`localhost:*` (or `127.0.0.1:*`) is explicitly included. A `:*` port wildcard
+matches only explicit ports (`api.example.com:443`) and does not match the bare
+host (`api.example.com`), so include both forms when clients may omit or send
+ports.
 
 The endpoint serves stateless JSON responses for the allowlisted read tools plus
 `propose_cards`, which saves owner-scoped pending drafts without creating
-confirmed cards. Semantic search still requires GenAI consent. The current CORS
-policy lacks the headers needed by browser MCP clients. Legacy handshake-era
-clients use the SDK's stateless fallback, which the tests do not exercise.
+confirmed cards. Semantic search still requires GenAI consent. Browser MCP
+clients are out of scope and CORS `allow_headers` is intentionally unchanged.
+Legacy handshake-era clients use the SDK's stateless fallback, which the tests
+do not exercise.
 
 ## Per-owner rate limits
 
