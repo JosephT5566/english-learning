@@ -58,6 +58,45 @@ fi
 if [[ -n "${MCP_ALLOWED_ORIGINS:-}" ]]; then
   environment_variables+="|MCP_ALLOWED_ORIGINS=${MCP_ALLOWED_ORIGINS}"
 fi
+if [[ -n "${MCP_OAUTH_ENABLED:-}" ]]; then
+  environment_variables+="|MCP_OAUTH_ENABLED=${MCP_OAUTH_ENABLED}"
+fi
+if [[ -n "${MCP_OAUTH_ISSUER_URL:-}" ]]; then
+  environment_variables+="|MCP_OAUTH_ISSUER_URL=${MCP_OAUTH_ISSUER_URL}"
+fi
+if [[ -n "${OAUTH_CONSENT_FRONTEND_ORIGIN:-}" ]]; then
+  environment_variables+="|OAUTH_CONSENT_FRONTEND_ORIGIN=${OAUTH_CONSENT_FRONTEND_ORIGIN}"
+fi
+if [[ -n "${OAUTH_CONSENT_FRONTEND_BASE_PATH:-}" ]]; then
+  environment_variables+="|OAUTH_CONSENT_FRONTEND_BASE_PATH=${OAUTH_CONSENT_FRONTEND_BASE_PATH}"
+fi
+if [[ -n "${OAUTH_ACCESS_TTL_SECONDS:-}" ]]; then
+  environment_variables+="|OAUTH_ACCESS_TTL_SECONDS=${OAUTH_ACCESS_TTL_SECONDS}"
+fi
+if [[ -n "${OAUTH_REFRESH_IDLE_TTL_SECONDS:-}" ]]; then
+  environment_variables+="|OAUTH_REFRESH_IDLE_TTL_SECONDS=${OAUTH_REFRESH_IDLE_TTL_SECONDS}"
+fi
+if [[ -n "${OAUTH_REFRESH_ABSOLUTE_TTL_SECONDS:-}" ]]; then
+  environment_variables+="|OAUTH_REFRESH_ABSOLUTE_TTL_SECONDS=${OAUTH_REFRESH_ABSOLUTE_TTL_SECONDS}"
+fi
+if [[ -n "${OAUTH_REFRESH_REUSE_GRACE_SECONDS:-}" ]]; then
+  environment_variables+="|OAUTH_REFRESH_REUSE_GRACE_SECONDS=${OAUTH_REFRESH_REUSE_GRACE_SECONDS}"
+fi
+if [[ -n "${OAUTH_AUTHORIZATION_REQUEST_TTL_SECONDS:-}" ]]; then
+  environment_variables+="|OAUTH_AUTHORIZATION_REQUEST_TTL_SECONDS=${OAUTH_AUTHORIZATION_REQUEST_TTL_SECONDS}"
+fi
+if [[ -n "${OAUTH_AUTHORIZATION_CODE_TTL_SECONDS:-}" ]]; then
+  environment_variables+="|OAUTH_AUTHORIZATION_CODE_TTL_SECONDS=${OAUTH_AUTHORIZATION_CODE_TTL_SECONDS}"
+fi
+if [[ -n "${OAUTH_DCR_MAX_CLIENTS:-}" ]]; then
+  environment_variables+="|OAUTH_DCR_MAX_CLIENTS=${OAUTH_DCR_MAX_CLIENTS}"
+fi
+if [[ -n "${OAUTH_DCR_REGISTRATIONS_PER_HOUR:-}" ]]; then
+  environment_variables+="|OAUTH_DCR_REGISTRATIONS_PER_HOUR=${OAUTH_DCR_REGISTRATIONS_PER_HOUR}"
+fi
+if [[ -n "${OAUTH_DCR_STALE_CLIENT_DAYS:-}" ]]; then
+  environment_variables+="|OAUTH_DCR_STALE_CLIENT_DAYS=${OAUTH_DCR_STALE_CLIENT_DAYS}"
+fi
 readonly environment_variables
 
 gcloud builds submit apps/api \

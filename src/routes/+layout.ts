@@ -65,6 +65,7 @@ export const load: LayoutLoad = async ({ url }) => {
       `${base}/`,
       `${base}/review`,
       `${base}/review/guest`,
+      `${base}/oauth/authorize`,
     ].includes(url.pathname);
     if (
       !publicRoute &&

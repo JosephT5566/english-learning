@@ -6,8 +6,14 @@
   import WifiOff from "@lucide/svelte/icons/wifi-off";
   import { pendingReviewInfo } from "$lib/review/pending";
   import GoogleAuthButton from "$lib/components/GoogleAuthButton.svelte";
-  import { authSession, authOffline, isSignedIn } from "$lib/stores/auth";
+  import {
+    authNotice,
+    authSession,
+    authOffline,
+    isSignedIn,
+  } from "$lib/stores/auth";
   import { hasPracticedToday, localReviewDate } from "$lib/review/activity";
+  import { readSavedOAuthRequestId } from "$lib/oauth/request";
 
   let today = $state<Date | null>(null);
   let todayDate = $derived(today ? localReviewDate(today) : "");
@@ -50,6 +56,19 @@
     }
     refreshDate();
     return () => clearTimeout(timer);
+  });
+
+  let oauthRestored = false;
+  $effect(() => {
+    if (oauthRestored || $authSession.kind === "initializing") return;
+    const shouldRestore =
+      $authSession.kind === "authenticated" ||
+      $authNotice?.kind === "cancelled" ||
+      $authNotice?.kind === "error";
+    if (!shouldRestore) return;
+    if (!readSavedOAuthRequestId()) return;
+    oauthRestored = true;
+    void goto(resolve("/oauth/authorize"));
   });
 </script>
 

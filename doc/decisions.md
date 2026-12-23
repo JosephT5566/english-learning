@@ -1582,3 +1582,39 @@ are unchanged, and OAuth 2.1 / long-lived external client auth stays deferred to
 layer 4. `deploy/cloud-run/release.sh` and `.github/workflows/deploy-api-candidate.yml`
 forward `MCP_ALLOWED_HOSTS` and `MCP_ALLOWED_ORIGINS` to Cloud Run only when
 non-empty, preserving the exact existing `--set-env-vars` string when unset.
+
+## 2026-12-23: OAuth 2.1 consent page, deploy forwarding, and documentation (#168 PR C)
+
+Implemented the static-compatible frontend OAuth 2.1 consent route at
+`src/routes/oauth/authorize/+page.svelte` (`prerender = true` in `+page.ts`)
+and added `${base}/oauth/authorize` to the public-route allowlist in
+`src/routes/+layout.ts` and the offline-redirect allowlist in
+`src/routes/+layout.svelte` so signed-out visitors can load the consent handoff
+without losing their opaque `request_id`.
+
+`src/lib/oauth/request.ts` validates well-formed `request_id` tokens and stores
+them in tab-scoped `sessionStorage` (`el_oauth_request_v1`) with try/catch
+guards. Signed-out visitors see "Sign in to continue" with `GoogleAuthButton`
+without making API calls; after Google OIDC returns to the base root,
+`src/routes/+page.svelte` navigates once via `resolve("/oauth/authorize")` when
+authenticated and a saved request id is present.
+
+`src/lib/api/client.ts` exports `getOAuthAuthorizeRequest` and
+`decideOAuthAuthorizeRequest` over `authenticatedRequest` (Bearer `ela_`,
+refresh handling, and minimal response-shape validation). The consent page
+renders client names strictly as plain text with an "Unverified client name"
+note, displays the signed-in email, redirect host, loopback warning when
+`redirect_is_loopback` is true, and plain-English descriptions for `mcp:read`
+and `mcp:propose`, and never auto-approves or constructs callback URLs itself.
+Before calling `window.location.assign(redirect_url)`, the page verifies the
+server-returned URL uses an absolute `http:` or `https:` scheme and clears
+`el_oauth_request_v1`. Account sign-out or switch clears prior details and
+reloads for the active account without writing tokens to browser storage.
+
+`deploy/cloud-run/release.sh` and `.github/workflows/deploy-api-candidate.yml`
+forward all 13 optional OAuth environment variables to Cloud Run only when
+non-empty, preserving the exact baseline `--set-env-vars` string when unset.
+Added commented defaults in `apps/api/.env.example` and
+`deploy/cloud-run/release.env.example`, and documented OAuth 2.1 setup and
+maintainer-run (not yet verified) live Codex CLI verification steps in
+`apps/api/README.md`.

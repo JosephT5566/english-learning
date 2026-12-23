@@ -36,9 +36,12 @@
     if (
       !offlineRedirected &&
       !navigating.to &&
-      ![resolve("/"), resolve("/review"), resolve("/review/guest")].includes(
-        page.url.pathname,
-      )
+      ![
+        resolve("/"),
+        resolve("/review"),
+        resolve("/review/guest"),
+        resolve("/oauth/authorize"),
+      ].includes(page.url.pathname)
     ) {
       offlineRedirected = true;
       void goto(resolve("/"), { replaceState: true });
