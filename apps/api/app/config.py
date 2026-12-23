@@ -30,6 +30,8 @@ DEFAULT_CORS_ALLOWED_ORIGINS = (
 )
 SECURE_DATABASE_SSL_MODES = frozenset({"verify-ca", "verify-full"})
 _HOSTNAME_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_OAUTH_BASE_PATH_RE = re.compile(r"^/[A-Za-z0-9._-]+$")
+_OAUTH_HTTP_ISSUER_HOSTS = frozenset({"localhost", "127.0.0.1"})
 
 
 def _validate_mcp_port(port_text: str) -> None:
@@ -306,6 +308,21 @@ class Settings(BaseSettings):
     )
     mcp_allowed_hosts: tuple[str, ...] | None = None
     mcp_allowed_origins: tuple[str, ...] | None = None
+    mcp_oauth_enabled: bool = False
+    mcp_oauth_issuer_url: str | None = None
+    oauth_consent_frontend_origin: str | None = None
+    oauth_consent_frontend_base_path: str = ""
+    oauth_access_ttl_seconds: Annotated[int, Field(ge=60, le=3600)] = 900
+    oauth_refresh_idle_ttl_seconds: Annotated[int, Field(ge=300, le=7776000)] = 2592000
+    oauth_refresh_absolute_ttl_seconds: Annotated[int, Field(ge=300, le=7776000)] = (
+        7776000
+    )
+    oauth_refresh_reuse_grace_seconds: Annotated[int, Field(ge=0, le=60)] = 10
+    oauth_authorization_request_ttl_seconds: Annotated[int, Field(ge=60, le=1800)] = 600
+    oauth_authorization_code_ttl_seconds: Annotated[int, Field(ge=30, le=300)] = 60
+    oauth_dcr_max_clients: Annotated[int, Field(ge=1, le=10000)] = 200
+    oauth_dcr_registrations_per_hour: Annotated[int, Field(ge=1, le=1000)] = 30
+    oauth_dcr_stale_client_days: Annotated[int, Field(ge=1, le=365)] = 30
 
     @field_validator("google_allowed_emails")
     @classmethod
@@ -382,6 +399,91 @@ class Settings(BaseSettings):
         if len(normalized) != len(set(normalized)):
             raise ValueError("must not contain duplicate origins")
         return normalized
+
+    @field_validator("mcp_oauth_issuer_url")
+    @classmethod
+    def require_valid_mcp_oauth_issuer_url(cls, value: str | None) -> str | None:
+        """Accept only an HTTPS origin (or loopback HTTP) without path/query/fragment."""
+        if value is None:
+            return None
+
+        from urllib.parse import urlsplit
+
+        origin = value.strip()
+        if (
+            not origin
+            or any(char.isspace() for char in origin)
+            or origin.endswith("/")
+            or "?" in origin
+            or "#" in origin
+        ):
+            raise ValueError("must be an exact origin without trailing slash")
+
+        parsed = urlsplit(origin)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.netloc
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("must be an exact origin")
+        try:
+            _ = parsed.port
+        except ValueError:
+            raise ValueError("must be an exact origin") from None
+        if (
+            parsed.scheme == "http"
+            and parsed.hostname.lower() not in _OAUTH_HTTP_ISSUER_HOSTS
+        ):
+            raise ValueError("HTTP issuer is only allowed for localhost or 127.0.0.1")
+        return origin
+
+    @field_validator("oauth_consent_frontend_origin")
+    @classmethod
+    def require_valid_oauth_consent_frontend_origin(
+        cls, value: str | None
+    ) -> str | None:
+        """Accept only an exact HTTP(S) origin matching cors_allowed_origins rules."""
+        if value is None:
+            return None
+
+        from urllib.parse import urlsplit
+
+        origin = value.strip().rstrip("/")
+        if "?" in origin or "#" in origin:
+            raise ValueError("must be an exact HTTP(S) origin")
+        parsed = urlsplit(origin)
+        if (
+            origin == "*"
+            or parsed.scheme not in {"http", "https"}
+            or not parsed.netloc
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("must be an exact HTTP(S) origin")
+        try:
+            _ = parsed.port
+        except ValueError:
+            raise ValueError("must be an exact HTTP(S) origin") from None
+        return origin
+
+    @field_validator("oauth_consent_frontend_base_path")
+    @classmethod
+    def require_valid_oauth_consent_frontend_base_path(cls, value: str) -> str:
+        """Accept only an empty string or a single '/segment' without trailing slash."""
+        if value == "":
+            return ""
+        if not _OAUTH_BASE_PATH_RE.fullmatch(value):
+            raise ValueError("must be empty or a single leading-slash segment")
+        return value
 
     @field_validator("database_url")
     @classmethod
@@ -479,6 +581,33 @@ def load_settings() -> Settings:
     ):
         raise ConfigurationError(
             "Invalid configuration for CORS_ALLOWED_ORIGINS; production requires an explicit value."
+        )
+
+    if settings.mcp_oauth_enabled and settings.mcp_oauth_issuer_url is None:
+        raise ConfigurationError(
+            "Invalid configuration for MCP_OAUTH_ISSUER_URL; required when MCP_OAUTH_ENABLED is true."
+        )
+
+    if settings.mcp_oauth_enabled and settings.oauth_consent_frontend_origin is None:
+        raise ConfigurationError(
+            "Invalid configuration for OAUTH_CONSENT_FRONTEND_ORIGIN; required when MCP_OAUTH_ENABLED is true."
+        )
+
+    if (
+        settings.oauth_consent_frontend_origin is not None
+        and settings.oauth_consent_frontend_origin not in settings.cors_allowed_origins
+    ):
+        raise ConfigurationError(
+            "Invalid configuration for OAUTH_CONSENT_FRONTEND_ORIGIN; must be listed in CORS_ALLOWED_ORIGINS."
+        )
+
+    if (
+        settings.oauth_refresh_absolute_ttl_seconds
+        < settings.oauth_refresh_idle_ttl_seconds
+    ):
+        raise ConfigurationError(
+            "Invalid configuration for OAUTH_REFRESH_ABSOLUTE_TTL_SECONDS; "
+            "must be greater than or equal to OAUTH_REFRESH_IDLE_TTL_SECONDS."
         )
 
     return settings

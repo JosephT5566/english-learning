@@ -73,6 +73,18 @@ def error_response(
     response_headers["X-Request-ID"] = str(request_id)
     if request.url.path.startswith("/v1/auth/"):
         response_headers["Cache-Control"] = "no-store"
+    if status_code == status.HTTP_401_UNAUTHORIZED and request.url.path == "/mcp":
+        settings = getattr(request.app.state, "settings", None)
+        if (
+            settings is not None
+            and settings.mcp_oauth_enabled
+            and settings.mcp_oauth_issuer_url
+        ):
+            response_headers["WWW-Authenticate"] = (
+                f'Bearer resource_metadata="{settings.mcp_oauth_issuer_url}'
+                '/.well-known/oauth-protected-resource/mcp", '
+                'scope="mcp:read mcp:propose"'
+            )
     body = ErrorResponse(
         error=ErrorBody(
             code=code,
