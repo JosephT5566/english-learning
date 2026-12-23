@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
+  import { beforeNavigate } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import {
     ApiClientError,
@@ -16,7 +18,7 @@
     readSavedOAuthRequestId,
     saveOAuthRequestId,
   } from "$lib/oauth/request";
-  import { authSession } from "$lib/stores/auth";
+  import { authOffline, authSession } from "$lib/stores/auth";
 
   type LoadError = {
     message: string;
@@ -50,6 +52,14 @@
 
   onDestroy(() => {
     requestSequence++;
+  });
+
+  beforeNavigate((navigation) => {
+    if (navigation.willUnload) return;
+    const targetPathname = navigation.to?.url.pathname;
+    if (targetPathname !== resolve("/oauth/authorize")) {
+      clearSavedOAuthRequestId();
+    }
   });
 
   function scopeDescription(scope: string): string {
@@ -159,11 +169,17 @@
   }
 
   $effect(() => {
+    const hasQueryRequestId = page.url.searchParams.has("request_id");
     const queryRequestId = page.url.searchParams.get("request_id");
     untrack(() => {
-      if (isValidOAuthRequestId(queryRequestId)) {
-        saveOAuthRequestId(queryRequestId);
-        requestId = queryRequestId;
+      if (hasQueryRequestId) {
+        if (isValidOAuthRequestId(queryRequestId)) {
+          saveOAuthRequestId(queryRequestId);
+          requestId = queryRequestId;
+        } else {
+          clearSavedOAuthRequestId();
+          requestId = null;
+        }
       } else {
         requestId = readSavedOAuthRequestId();
       }
@@ -207,7 +223,14 @@
     <p class="eyebrow">MCP OAuth</p>
     <h1 id="consent-heading">Authorize access</h1>
 
-    {#if !initialized || $authSession.kind === "initializing"}
+    {#if $authOffline}
+      <div class="alert-box" role="alert">
+        <p>
+          You're offline. Reconnect to review and approve this authorization
+          request.
+        </p>
+      </div>
+    {:else if !initialized || $authSession.kind === "initializing"}
       <p class="status-copy">Preparing authorization request...</p>
     {:else if !requestId}
       <div class="alert-box" role="alert">

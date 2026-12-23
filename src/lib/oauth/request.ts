@@ -34,10 +34,38 @@ export function clearSavedOAuthRequestId(): void {
   }
 }
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
 export function isSafeOAuthRedirectUrl(value: string): boolean {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value !== value.trim()
+  ) {
+    return false;
+  }
+  if (!value.startsWith("http://") && !value.startsWith("https://")) {
+    return false;
+  }
+  if (value.includes("#")) {
+    return false;
+  }
+  const afterScheme = value.slice(value.indexOf("://") + 3);
+  if (!afterScheme || afterScheme.startsWith("/")) {
+    return false;
+  }
   try {
     const parsed = new URL(value);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
+    if (parsed.username || parsed.password || parsed.hash || !parsed.hostname) {
+      return false;
+    }
+    if (parsed.protocol === "https:") {
+      return true;
+    }
+    if (parsed.protocol === "http:") {
+      return LOOPBACK_HOSTS.has(parsed.hostname);
+    }
+    return false;
   } catch {
     return false;
   }

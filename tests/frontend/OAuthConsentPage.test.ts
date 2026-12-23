@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { authSession } from "$lib/stores/auth";
+import { authOffline, authSession } from "$lib/stores/auth";
 import {
   ApiClientError,
   type OAuthAuthorizeRequestDetails,
@@ -33,12 +33,32 @@ const api = vi.hoisted(() => ({
     >(),
 }));
 
+const navigationMocks = vi.hoisted(() => ({
+  goto: vi.fn(),
+  beforeNavigateCallbacks: [] as Array<
+    (navigation: { willUnload: boolean; to: { url: URL } | null }) => void
+  >,
+  beforeNavigate: vi.fn(
+    (
+      callback: (navigation: {
+        willUnload: boolean;
+        to: { url: URL } | null;
+      }) => void,
+    ) => {
+      navigationMocks.beforeNavigateCallbacks.push(callback);
+    },
+  ),
+}));
+
 vi.mock("$app/state", () => routeState);
 vi.mock("$app/paths", () => ({
   base: "",
   resolve: (path: string) => path,
 }));
-vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
+vi.mock("$app/navigation", () => ({
+  goto: navigationMocks.goto,
+  beforeNavigate: navigationMocks.beforeNavigate,
+}));
 vi.mock("$env/dynamic/public", () => ({ env: {} }));
 vi.mock("$lib/auth", async () => {
   const { get } = await import("svelte/store");
@@ -82,8 +102,10 @@ const originalLocation = window.location;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  navigationMocks.beforeNavigateCallbacks = [];
   localStorage.clear();
   sessionStorage.clear();
+  authOffline.set(false);
   setPageUrl("/oauth/authorize?request_id=req_valid_1");
 
   assignMock = vi.fn();
@@ -125,6 +147,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   sessionStorage.clear();
   localStorage.clear();
+  authOffline.set(false);
 });
 
 describe("OAuth consent page", () => {
@@ -421,5 +444,76 @@ describe("OAuth consent page", () => {
         expect(val).not.toMatch(/\b(ela_|elr_|elo_|elx_|elc_)/);
       }
     }
+  });
+
+  it("clears saved request_id and shows invalid error when query has an invalid request_id", async () => {
+    sessionStorage.setItem(OAUTH_REQUEST_STORAGE_KEY, "req_older_valid");
+    setPageUrl("/oauth/authorize?request_id=bad!id");
+
+    render(OAuthConsentPage);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /missing or invalid/i,
+    );
+    expect(sessionStorage.getItem(OAUTH_REQUEST_STORAGE_KEY)).toBeNull();
+    expect(api.getOAuthAuthorizeRequest).not.toHaveBeenCalled();
+  });
+
+  it("clears saved request_id and shows invalid error when query has an empty request_id", async () => {
+    sessionStorage.setItem(OAUTH_REQUEST_STORAGE_KEY, "req_older_valid");
+    setPageUrl("/oauth/authorize?request_id=");
+
+    render(OAuthConsentPage);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /missing or invalid/i,
+    );
+    expect(sessionStorage.getItem(OAUTH_REQUEST_STORAGE_KEY)).toBeNull();
+    expect(api.getOAuthAuthorizeRequest).not.toHaveBeenCalled();
+  });
+
+  it("shows an offline message instead of preparing state when authOffline is true", async () => {
+    authSession.set({ kind: "initializing" });
+    authOffline.set(true);
+
+    render(OAuthConsentPage);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/offline/i);
+    expect(
+      screen.queryByText(/preparing authorization request/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("clears saved request_id on in-app navigation away, but keeps it on full unload or same-route navigation", async () => {
+    render(OAuthConsentPage);
+    await waitFor(() => {
+      expect(sessionStorage.getItem(OAUTH_REQUEST_STORAGE_KEY)).toBe(
+        "req_valid_1",
+      );
+    });
+    expect(navigationMocks.beforeNavigateCallbacks).toHaveLength(1);
+    const handler = navigationMocks.beforeNavigateCallbacks[0];
+
+    // Full unload (e.g., reload or Google OIDC redirect) keeps saved id.
+    handler({ willUnload: true, to: null });
+    expect(sessionStorage.getItem(OAUTH_REQUEST_STORAGE_KEY)).toBe(
+      "req_valid_1",
+    );
+
+    // Navigation to the consent route itself keeps saved id.
+    handler({
+      willUnload: false,
+      to: { url: new URL("https://example.test/oauth/authorize") },
+    });
+    expect(sessionStorage.getItem(OAUTH_REQUEST_STORAGE_KEY)).toBe(
+      "req_valid_1",
+    );
+
+    // In-app navigation away clears saved id.
+    handler({
+      willUnload: false,
+      to: { url: new URL("https://example.test/") },
+    });
+    expect(sessionStorage.getItem(OAUTH_REQUEST_STORAGE_KEY)).toBeNull();
   });
 });

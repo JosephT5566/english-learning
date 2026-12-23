@@ -218,6 +218,46 @@ test.describe("OAuth consent flow", () => {
     await expect(page.getByText("Codex CLI")).toBeVisible();
   });
 
+  test("clicking Home from consent clears saved request_id and stays on home without bouncing back", async ({
+    page,
+  }) => {
+    const requestId = "opaque_req_leave_home_1";
+    await seedSignedIn(page, "oauth-leave-home");
+
+    await page.route(
+      `**/v1/oauth/authorize-requests/${requestId}`,
+      async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            client_name: "Codex CLI",
+            redirect_host: "127.0.0.1:1455",
+            redirect_is_loopback: true,
+            scopes: ["mcp:read"],
+            expires_at: "2026-12-23T14:00:00Z",
+          }),
+        });
+      },
+    );
+
+    await page.goto(`./oauth/authorize?request_id=${requestId}`);
+    await expect(page.getByText("Codex CLI")).toBeVisible();
+
+    await page.getByRole("link", { name: "Home" }).click();
+
+    await expect(
+      page.getByRole("heading", { name: /welcome to your daily practice/i }),
+    ).toBeVisible();
+    await expect(page).not.toHaveURL(/\/oauth\/authorize/);
+
+    const savedId = await page.evaluate(
+      (key) => sessionStorage.getItem(key),
+      OAUTH_REQUEST_STORAGE_KEY,
+    );
+    expect(savedId).toBeNull();
+  });
+
   test("renders HTML in client_name as plain text", async ({ page }) => {
     const requestId = "opaque_req_xss_1";
     const maliciousName =

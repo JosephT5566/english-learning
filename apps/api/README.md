@@ -291,7 +291,7 @@ and [strict release/rollback runbook](../../doc/training/issues/issue-26/runbook
 Use `/mcp` (locally `http://localhost:8000/mcp`) with a Streamable HTTP client.
 Send `Authorization: Bearer <app access token>` on every request using the
 short-lived `ela_` access token issued by `POST /v1/auth/session` (15-minute
-default TTL; OAuth 2.1 for long-lived external clients is deferred to layer 4).
+default TTL; for long-lived external clients, see [MCP OAuth 2.1 setup](#mcp-oauth-21-setup)).
 The endpoint applies the same authentication, account allowlist, RLS, and
 per-owner rate-limit rules as the REST API.
 
