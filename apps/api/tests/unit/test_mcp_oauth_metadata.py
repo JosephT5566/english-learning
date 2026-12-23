@@ -20,6 +20,13 @@ EXPECTED_RESOURCE_METADATA_HEADER = (
 )
 
 
+def _without_request_id(body: dict) -> dict:
+    # request_id is a fresh uuid4 per request, so compare the rest of the envelope.
+    error = dict(body["error"])
+    assert error.pop("request_id")
+    return {**body, "error": error}
+
+
 def _build_client(*, enabled: bool, issuer: str = ISSUER) -> TestClient:
     app = create_app()
     if enabled:
@@ -111,7 +118,9 @@ def test_mcp_unauthenticated_401_challenge_respects_feature_flag(method: str) ->
     assert disabled_response.status_code == 401
     assert disabled_response.headers["www-authenticate"] == "Bearer"
     assert enabled_response.status_code == 401
-    assert enabled_response.json() == disabled_response.json()
+    assert _without_request_id(enabled_response.json()) == _without_request_id(
+        disabled_response.json()
+    )
     assert enabled_response.headers["www-authenticate"] == (
         EXPECTED_RESOURCE_METADATA_HEADER
     )
@@ -128,7 +137,9 @@ def test_mcp_invalid_bearer_401_challenge_respects_feature_flag() -> None:
     assert disabled_response.status_code == 401
     assert disabled_response.headers["www-authenticate"] == "Bearer"
     assert enabled_response.status_code == 401
-    assert enabled_response.json() == disabled_response.json()
+    assert _without_request_id(enabled_response.json()) == _without_request_id(
+        disabled_response.json()
+    )
     assert enabled_response.headers["www-authenticate"] == (
         EXPECTED_RESOURCE_METADATA_HEADER
     )
