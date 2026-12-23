@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
 
@@ -36,8 +37,17 @@ DIALOGUE_REVISION = "20261202_0010"
 
 PROPOSAL_REVISION = "20261216_0011"
 POST_AUTH_TABLES = {*DIALOGUE_TABLES, "pending_card_proposals"}
+OAUTH_TABLES = {
+    "oauth_clients",
+    "oauth_authorization_requests",
+    "oauth_authorization_codes",
+    "oauth_grants",
+    "oauth_access_tokens",
+    "oauth_refresh_tokens",
+}
 
 EXPECTED_HEAD_TABLES = {
+    *OAUTH_TABLES,
     "pending_card_proposals",
     *DIALOGUE_TABLES,
     "alembic_version",
@@ -69,6 +79,17 @@ def current_revision(engine: Engine) -> str | None:
         ).scalar_one_or_none()
 
 
+def oauth_head_revision(alembic_config: Config) -> str:
+    """Resolve the OAuth head revision that revises PROPOSAL_REVISION."""
+
+    script = ScriptDirectory.from_config(alembic_config)
+    head = script.get_current_head()
+    assert head is not None and head != PROPOSAL_REVISION
+    revision = script.get_revision(head)
+    assert revision is not None and revision.down_revision == PROPOSAL_REVISION
+    return head
+
+
 def test_clean_postgres_database_supports_reversible_migration_cycle(
     monkeypatch: pytest.MonkeyPatch,
     temporary_database_url: str,
@@ -76,6 +97,7 @@ def test_clean_postgres_database_supports_reversible_migration_cycle(
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("DATABASE_URL", temporary_database_url)
     alembic_config = Config(ALEMBIC_CONFIG_PATH)
+    head_revision = oauth_head_revision(alembic_config)
     database_engine = create_engine(temporary_database_url)
 
     try:
@@ -84,14 +106,14 @@ def test_clean_postgres_database_supports_reversible_migration_cycle(
         command.upgrade(alembic_config, "head")
 
         assert set(inspect(database_engine).get_table_names()) == EXPECTED_HEAD_TABLES
-        assert current_revision(database_engine) == PROPOSAL_REVISION
+        assert current_revision(database_engine) == head_revision
 
         command.current(alembic_config, check_heads=True)
         command.downgrade(alembic_config, DIALOGUE_REVISION)
         assert current_revision(database_engine) == DIALOGUE_REVISION
         assert set(
             inspect(database_engine).get_table_names()
-        ) == EXPECTED_HEAD_TABLES - {"pending_card_proposals"}
+        ) == EXPECTED_HEAD_TABLES - {"pending_card_proposals", *OAUTH_TABLES}
 
         command.downgrade(alembic_config, BASELINE_REVISION)
 
@@ -101,7 +123,7 @@ def test_clean_postgres_database_supports_reversible_migration_cycle(
         command.upgrade(alembic_config, "head")
 
         assert set(inspect(database_engine).get_table_names()) == EXPECTED_HEAD_TABLES
-        assert current_revision(database_engine) == PROPOSAL_REVISION
+        assert current_revision(database_engine) == head_revision
 
         command.downgrade(alembic_config, "base")
 
@@ -111,7 +133,7 @@ def test_clean_postgres_database_supports_reversible_migration_cycle(
         command.upgrade(alembic_config, "head")
 
         assert set(inspect(database_engine).get_table_names()) == EXPECTED_HEAD_TABLES
-        assert current_revision(database_engine) == PROPOSAL_REVISION
+        assert current_revision(database_engine) == head_revision
     finally:
         database_engine.dispose()
 
@@ -184,7 +206,7 @@ def test_rls_upgrade_downgrade_and_reupgrade(
     assert current_revision(engine) == CONSENT_REVISION
     assert_rls_catalog(engine, enabled=False)
     command.upgrade(config, "head")
-    assert current_revision(engine) == PROPOSAL_REVISION
+    assert current_revision(engine) == oauth_head_revision(config)
     assert_rls_catalog(engine, enabled=True, at_head=True)
 
 
@@ -276,7 +298,7 @@ def test_auth_revision_inherits_runtime_grants_and_reverses_cleanly(
         command.upgrade(config, AUTH_REVISION)
         assert (
             set(inspect(engine).get_table_names())
-            == EXPECTED_HEAD_TABLES - POST_AUTH_TABLES
+            == EXPECTED_HEAD_TABLES - POST_AUTH_TABLES - OAUTH_TABLES
         )
         command.upgrade(config, DIALOGUE_REVISION)
         command.upgrade(config, PROPOSAL_REVISION)
@@ -292,7 +314,7 @@ def test_auth_revision_inherits_runtime_grants_and_reverses_cleanly(
         command.downgrade(config, AUTH_REVISION)
         assert (
             set(inspect(engine).get_table_names())
-            == EXPECTED_HEAD_TABLES - POST_AUTH_TABLES
+            == EXPECTED_HEAD_TABLES - POST_AUTH_TABLES - OAUTH_TABLES
         )
     finally:
         engine.dispose()
