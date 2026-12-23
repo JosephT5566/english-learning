@@ -419,7 +419,6 @@ def test_oauth_full_happy_path_register_authorize_token_mcp_refresh_revoke(
                 {
                     "term": "harbor",
                     "meaning": "a sheltered port for ships",
-                    "examples": ["The boat entered the harbor at dusk."],
                 }
             ],
         },
