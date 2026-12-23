@@ -11,7 +11,7 @@ from mcp.server.context import ServerRequestContext
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from starlette.types import Receive, Scope, Send
+from starlette.types import Message, Receive, Scope, Send
 
 from app.assistant.propose import ProposalResult, propose_cards
 from app.assistant.tools import (
@@ -19,10 +19,10 @@ from app.assistant.tools import (
     SessionTools,
     set_query_budget,
 )
-from app.auth import CurrentUserDependency
 from app.config import Settings
 from app.database import bind_owner
-from app.errors import ApiError
+from app.errors import ApiError, error_response
+from app.oauth import McpPrincipalDependency
 from app.pending_proposals import (
     TooManyPendingProposals,
     create_pending_proposal,
@@ -226,12 +226,48 @@ def open_http_tools(
 
 class MCPResponse(Response):
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        suppressed = False
+
+        # Relies on StreamableHTTPSessionManager(..., json_response=True) so
+        # call_tool completes before http.response.start is emitted.
+        async def guarded_send(message: Message) -> None:
+            nonlocal suppressed
+            if message["type"] == "http.response.start":
+                required_scope = getattr(
+                    Request(scope).state, "mcp_insufficient_scope", None
+                )
+                if isinstance(required_scope, str):
+                    suppressed = True
+                    return
+            if suppressed:
+                return
+            await send(message)
+
         # Delegate directly so the SDK request retains the FastAPI app in scope.
-        await scope["app"].state.mcp_http_handler(scope, receive, send)
+        await scope["app"].state.mcp_http_handler(scope, receive, guarded_send)
+
+        if suppressed:
+            request = Request(scope)
+            required_scope = request.state.mcp_insufficient_scope
+            issuer = request.app.state.settings.mcp_oauth_issuer_url
+            www_authenticate = (
+                f'Bearer error="insufficient_scope", '
+                f'scope="{required_scope}", '
+                f'resource_metadata="{issuer}/.well-known/oauth-protected-resource/mcp"'
+            )
+            response = error_response(
+                request,
+                status_code=403,
+                code="insufficient_scope",
+                message="The access token does not include the required scope.",
+                headers={"WWW-Authenticate": www_authenticate},
+            )
+            await response(scope, receive, send)
 
 
 @router.api_route("/mcp", methods=["POST", "GET", "DELETE"], include_in_schema=False)
-async def mcp_http(request: Request, user: CurrentUserDependency) -> Response:
-    request.state.mcp_owner_id = user.id
+async def mcp_http(request: Request, principal: McpPrincipalDependency) -> Response:
+    request.state.mcp_owner_id = principal.user.id
+    request.state.mcp_scopes = principal.scopes
     # FastAPI closes the auth session before the SDK reads the request body.
     return MCPResponse()
