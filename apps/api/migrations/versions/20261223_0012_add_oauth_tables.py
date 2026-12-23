@@ -122,7 +122,7 @@ def upgrade() -> None:
             "request_id_hash",
             sa.LargeBinary(),
             sa.ForeignKey(
-                "oauth_authorization_requests.request_id_hash", ondelete="CASCADE"
+                "oauth_authorization_requests.request_id_hash", ondelete="RESTRICT"
             ),
             nullable=False,
         ),

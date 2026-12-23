@@ -32,6 +32,9 @@ SECURE_DATABASE_SSL_MODES = frozenset({"verify-ca", "verify-full"})
 _HOSTNAME_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _OAUTH_BASE_PATH_RE = re.compile(r"^/[A-Za-z0-9._-]+$")
 _OAUTH_HTTP_ISSUER_HOSTS = frozenset({"localhost", "127.0.0.1"})
+_OAUTH_ORIGIN_RE = re.compile(
+    r"https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?"
+)
 
 
 def _validate_mcp_port(port_text: str) -> None:
@@ -432,9 +435,15 @@ class Settings(BaseSettings):
         ):
             raise ValueError("must be an exact origin")
         try:
-            _ = parsed.port
+            port = parsed.port
         except ValueError:
             raise ValueError("must be an exact origin") from None
+        if (
+            _OAUTH_ORIGIN_RE.fullmatch(origin) is None
+            or parsed.netloc.endswith(":")
+            or port == 0
+        ):
+            raise ValueError("must be an exact origin")
         if (
             parsed.scheme == "http"
             and parsed.hostname.lower() not in _OAUTH_HTTP_ISSUER_HOSTS
@@ -470,9 +479,16 @@ class Settings(BaseSettings):
         ):
             raise ValueError("must be an exact HTTP(S) origin")
         try:
-            _ = parsed.port
+            port = parsed.port
         except ValueError:
             raise ValueError("must be an exact HTTP(S) origin") from None
+        if (
+            any(char.isspace() for char in origin)
+            or _OAUTH_ORIGIN_RE.fullmatch(origin) is None
+            or parsed.netloc.endswith(":")
+            or port == 0
+        ):
+            raise ValueError("must be an exact HTTP(S) origin")
         return origin
 
     @field_validator("oauth_consent_frontend_base_path")
@@ -481,7 +497,7 @@ class Settings(BaseSettings):
         """Accept only an empty string or a single '/segment' without trailing slash."""
         if value == "":
             return ""
-        if not _OAUTH_BASE_PATH_RE.fullmatch(value):
+        if not _OAUTH_BASE_PATH_RE.fullmatch(value) or value in {"/.", "/.."}:
             raise ValueError("must be empty or a single leading-slash segment")
         return value
 
