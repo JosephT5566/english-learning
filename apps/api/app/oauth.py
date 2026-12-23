@@ -47,6 +47,8 @@ from app.oauth_core import (
 router = APIRouter(include_in_schema=False)
 
 _MAX_STATE_LENGTH = 1024
+# Fixed signed 64-bit advisory lock key serializing DCR cleanup and cap checks.
+_DCR_ADVISORY_LOCK_KEY = 0x454C_4F41_5554_4801
 
 
 @dataclass(frozen=True)
@@ -196,9 +198,14 @@ def _opportunistic_cleanup(session: Session, settings: Settings, now: datetime) 
                 SELECT 1 FROM oauth_authorization_codes ac
                 WHERE ac.client_id = c.client_id
               )
+              AND NOT EXISTS (
+                SELECT 1 FROM oauth_authorization_requests ar
+                WHERE ar.client_id = c.client_id
+                  AND ar.expires_at > :now
+              )
             """
         ),
-        {"stale_cutoff": stale_cutoff},
+        {"stale_cutoff": stale_cutoff, "now": now},
     )
 
 
@@ -351,6 +358,10 @@ async def register_client(
             "Client registration metadata is invalid.",
         )
 
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"),
+        {"key": _DCR_ADVISORY_LOCK_KEY},
+    )
     now = auth_clock()
     _opportunistic_cleanup(session, settings, now)
 
@@ -723,7 +734,6 @@ def _exchange_authorization_code(
     session: Session,
     client,
     form: Mapping[str, object],
-    now: datetime,
 ) -> JSONResponse:
     code = _form_str(form, "code")
     redirect_uri = _form_str(form, "redirect_uri")
@@ -760,6 +770,8 @@ def _exchange_authorization_code(
             "invalid_grant",
             "Invalid authorization code.",
         )
+
+    now = auth_clock()
 
     if code_row.used_at is not None:
         if code_row.grant_id is not None:
@@ -885,7 +897,6 @@ def _exchange_refresh_token(
     session: Session,
     client,
     form: Mapping[str, object],
-    now: datetime,
 ) -> JSONResponse:
     refresh_token = _form_str(form, "refresh_token")
     requested_scope = _form_str(form, "scope")
@@ -932,6 +943,8 @@ def _exchange_refresh_token(
             "invalid_grant",
             "Invalid refresh token.",
         )
+
+    now = auth_clock()
 
     if not _allowed(request, grant.normalized_email):
         _revoke_all_user_grants(session, grant.user_id, "allowlist", now)
@@ -1050,14 +1063,12 @@ async def token_endpoint(
             "Client authentication failed.",
         )
 
-    now = auth_clock()
-    _opportunistic_cleanup(session, settings, now)
+    cleanup_now = auth_clock()
+    _opportunistic_cleanup(session, settings, cleanup_now)
 
     if grant_type == "authorization_code":
-        return _exchange_authorization_code(
-            request, settings, session, client, form, now
-        )
-    return _exchange_refresh_token(request, settings, session, client, form, now)
+        return _exchange_authorization_code(request, settings, session, client, form)
+    return _exchange_refresh_token(request, settings, session, client, form)
 
 
 @router.post("/oauth/revoke")

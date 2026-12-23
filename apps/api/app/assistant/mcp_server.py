@@ -119,10 +119,12 @@ def build_mcp_transport_security(
 
 def _request_scopes(context: ServerRequestContext) -> frozenset[str]:
     request = context.request
+    if request is None:
+        return SUPPORTED_SCOPES
     scopes = getattr(getattr(request, "state", None), "mcp_scopes", None)
     if isinstance(scopes, frozenset):
         return scopes
-    return SUPPORTED_SCOPES
+    return frozenset()
 
 
 def build_mcp_server(

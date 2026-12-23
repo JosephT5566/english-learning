@@ -228,6 +228,8 @@ class MCPResponse(Response):
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         suppressed = False
 
+        # Relies on StreamableHTTPSessionManager(..., json_response=True) so
+        # call_tool completes before http.response.start is emitted.
         async def guarded_send(message: Message) -> None:
             nonlocal suppressed
             if message["type"] == "http.response.start":

@@ -3,6 +3,7 @@
 from hashlib import sha256
 
 import pytest
+
 from app.oauth_core import (
     ACCESS_TOKEN_PREFIX,
     AUTH_CODE_PREFIX,
@@ -121,6 +122,12 @@ def test_validate_redirect_uri_accepts_https_and_loopback_http(
         "https:///callback",
         "https://",
         "https://client.example.test/" + ("a" * 2040),
+        "https://client.example.test\\@evil.test/callback",
+        "https://client.example.test/callback\\path",
+        "https://client.example.test/callback\x00",
+        "https://client.example.test/callback\x1f",
+        "https://client.example.test/callback\x7f",
+        "https://client.example.test/callback\r\n",
     ],
 )
 def test_validate_redirect_uri_rejects_disallowed_uris(uri: str) -> None:

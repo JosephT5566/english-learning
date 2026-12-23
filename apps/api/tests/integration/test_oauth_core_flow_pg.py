@@ -107,7 +107,7 @@ def _start_authorize(
     *,
     client_id: str,
     redirect_uri: str,
-    code_challenge: str,
+    code_challenge: str | None,
     scope: str | None = None,
     state: str | None = "opaque-state-123",
     resource: str | None = RESOURCE,
@@ -118,9 +118,10 @@ def _start_authorize(
         "response_type": response_type,
         "client_id": client_id,
         "redirect_uri": redirect_uri,
-        "code_challenge": code_challenge,
         "code_challenge_method": code_challenge_method,
     }
+    if code_challenge is not None:
+        params["code_challenge"] = code_challenge
     if scope is not None:
         params["scope"] = scope
     if state is not None:
@@ -287,6 +288,11 @@ def test_oauth_disabled_returns_404_for_all_oauth_endpoints_and_preserves_mcp(
     unauth = rpc(client, "tools/list")
     assert unauth.status_code == 401
     assert unauth.headers["www-authenticate"] == "Bearer"
+    elo_disabled = rpc(
+        client, "tools/list", {"Authorization": "Bearer elo_disabled_oauth_token"}
+    )
+    assert elo_disabled.status_code == 401
+    assert elo_disabled.headers["www-authenticate"] == "Bearer"
     tools = rpc_result(rpc(client, "tools/list", ela_headers))["tools"]
     assert {tool["name"] for tool in tools} == ALLOWLIST_TOOLS
 
@@ -588,6 +594,7 @@ def test_dcr_opportunistic_cleanup_removes_stale_unused_clients_and_expired_requ
     stale_with_grant_id = grant_flow["client"]["client_id"]
 
     # Create a pending authorization request and an unused authorization code, then expire them.
+    ela_headers = access_headers(client, "fixture-token")
     _, challenge = _pkce_pair()
     pending_resp = _start_authorize(
         client,
@@ -597,6 +604,26 @@ def test_dcr_opportunistic_cleanup_removes_stale_unused_clients_and_expired_requ
     )
     expired_req_id = _extract_request_id(pending_resp)
     expired_req_hash = hashlib.sha256(expired_req_id.encode("utf-8")).digest()
+
+    _, code_challenge = _pkce_pair()
+    code_req_id = _extract_request_id(
+        _start_authorize(
+            client,
+            client_id=stale_with_grant_id,
+            redirect_uri=grant_flow["redirect_uri"],
+            code_challenge=code_challenge,
+        )
+    )
+    code_decision = client.post(
+        f"/v1/oauth/authorize-requests/{code_req_id}/decision",
+        headers=ela_headers,
+        json={"decision": "approve"},
+    )
+    assert code_decision.status_code == 200
+    expired_code = parse_qs(urlsplit(code_decision.json()["redirect_url"]).query)[
+        "code"
+    ][0]
+    expired_code_hash = hashlib.sha256(expired_code.encode("utf-8")).digest()
 
     with migrated_database_engine.begin() as connection:
         connection.execute(
@@ -622,6 +649,16 @@ def test_dcr_opportunistic_cleanup_removes_stale_unused_clients_and_expired_requ
             ),
             {"req_hash": expired_req_hash},
         )
+        connection.execute(
+            text(
+                """
+                UPDATE oauth_authorization_codes
+                SET expires_at = now() - interval '5 minutes'
+                WHERE code_hash = :code_hash
+                """
+            ),
+            {"code_hash": expired_code_hash},
+        )
 
     # Trigger opportunistic cleanup via a new DCR registration.
     _register_client(client, client_name="Fresh Client")
@@ -641,10 +678,68 @@ def test_dcr_opportunistic_cleanup_removes_stale_unused_clients_and_expired_requ
             ),
             {"h": expired_req_hash},
         ).scalar_one_or_none()
+        expired_code_exists = connection.execute(
+            text("SELECT 1 FROM oauth_authorization_codes WHERE code_hash = :h"),
+            {"h": expired_code_hash},
+        ).scalar_one_or_none()
 
     assert unused_exists is None
     assert used_exists == 1
     assert expired_req_exists is None
+    assert expired_code_exists is None
+
+
+def test_dcr_opportunistic_cleanup_preserves_stale_client_with_unexpired_authorize_request(
+    request, monkeypatch, migrated_database_engine
+) -> None:
+    client = _configured_oauth_client(
+        request,
+        monkeypatch,
+        enabled=True,
+        env_overrides={"OAUTH_DCR_STALE_CLIENT_DAYS": "7"},
+    )
+    redirect_uri = "http://127.0.0.1:43210/callback"
+    stale_in_flight = _register_client(
+        client, redirect_uris=[redirect_uri], client_name="Stale In-Flight"
+    )
+    _, challenge = _pkce_pair()
+    request_id = _extract_request_id(
+        _start_authorize(
+            client,
+            client_id=stale_in_flight["client_id"],
+            redirect_uri=redirect_uri,
+            code_challenge=challenge,
+        )
+    )
+
+    with migrated_database_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                UPDATE oauth_clients
+                SET created_at = created_at - interval '10 days'
+                WHERE client_id = :cid
+                """
+            ),
+            {"cid": UUID(stale_in_flight["client_id"])},
+        )
+
+    # Trigger opportunistic cleanup via a new DCR registration.
+    _register_client(client, client_name="Fresh Client")
+
+    with migrated_database_engine.connect() as connection:
+        client_exists = connection.execute(
+            text("SELECT 1 FROM oauth_clients WHERE client_id = :cid"),
+            {"cid": UUID(stale_in_flight["client_id"])},
+        ).scalar_one_or_none()
+    assert client_exists == 1
+
+    ela_headers = access_headers(client, "fixture-token")
+    consent_resp = client.get(
+        f"/v1/oauth/authorize-requests/{request_id}", headers=ela_headers
+    )
+    assert consent_resp.status_code == 200
+    assert consent_resp.json()["client_name"] == "Stale In-Flight"
 
 
 def test_authorize_rejects_untrusted_client_or_redirect_without_redirecting(
@@ -689,6 +784,7 @@ def test_authorize_rejects_untrusted_client_or_redirect_without_redirecting(
     [
         ({"response_type": "token"}, "unsupported_response_type"),
         ({"code_challenge_method": "plain"}, "invalid_request"),
+        ({"code_challenge": None}, "invalid_request"),
         ({"code_challenge": ""}, "invalid_request"),
         ({"code_challenge": "too-short"}, "invalid_request"),
         ({"resource": None}, "invalid_target"),
@@ -894,7 +990,7 @@ def test_token_endpoint_rejects_bad_pkce_redirect_client_expired_and_unsupported
     )
     _assert_oauth_error(bad_pkce, 400, "invalid_grant")
 
-    # Wrong redirect_uri.
+    # Wrong redirect_uri (different path and different loopback port).
     code2, verifier2 = _mint_code()
     bad_redirect = client.post(
         "/oauth/token",
@@ -907,6 +1003,19 @@ def test_token_endpoint_rejects_bad_pkce_redirect_client_expired_and_unsupported
         },
     )
     _assert_oauth_error(bad_redirect, 400, "invalid_grant")
+
+    code2_port, verifier2_port = _mint_code()
+    bad_loopback_port = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code2_port,
+            "redirect_uri": "http://127.0.0.1:54321/callback",
+            "client_id": registered["client_id"],
+            "code_verifier": verifier2_port,
+        },
+    )
+    _assert_oauth_error(bad_loopback_port, 400, "invalid_grant")
 
     # Wrong client_id.
     code3, verifier3 = _mint_code()
@@ -935,8 +1044,7 @@ def test_token_endpoint_rejects_bad_pkce_redirect_client_expired_and_unsupported
             "resource": "https://other.example.test/mcp",
         },
     )
-    assert bad_resource.status_code == 400
-    assert bad_resource.json()["error"] in {"invalid_target", "invalid_grant"}
+    _assert_oauth_error(bad_resource, 400, "invalid_target")
 
     # Expired code.
     code5, verifier5 = _mint_code()
@@ -1083,6 +1191,18 @@ def test_refresh_token_scope_narrowing_and_reuse_grace_vs_revocation(
     flow = _complete_oauth_grant(client, scope="mcp:read mcp:propose")
     client_id = flow["client"]["client_id"]
     refresh_1 = flow["tokens"]["refresh_token"]
+
+    # Requesting a mismatched resource on refresh fails with invalid_target without rotating.
+    bad_refresh_resource = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_1,
+            "client_id": client_id,
+            "resource": "https://other.example.test/mcp",
+        },
+    )
+    _assert_oauth_error(bad_refresh_resource, 400, "invalid_target")
 
     # Requesting an unknown scope on refresh fails without rotating.
     unknown_scope = client.post(
@@ -1305,14 +1425,128 @@ def test_mcp_and_rest_reject_wrong_token_types_and_wrong_audience(
     assert rpc(client, "tools/list", elo_headers).status_code == 401
 
 
+def test_expired_access_token_and_grant_idle_or_absolute_expiry_rejected(
+    request, monkeypatch, migrated_database_engine
+) -> None:
+    client = _configured_oauth_client(request, monkeypatch, enabled=True)
+
+    # 1. Expired elo_ access token -> 401 on /mcp.
+    flow_access_exp = _complete_oauth_grant(client, client_name="Access Exp Client")
+    access_hash = hashlib.sha256(
+        flow_access_exp["tokens"]["access_token"].encode("utf-8")
+    ).digest()
+    with migrated_database_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                UPDATE oauth_access_tokens
+                SET expires_at = now() - interval '1 minute'
+                WHERE token_hash = :h
+                """
+            ),
+            {"h": access_hash},
+        )
+    assert (
+        rpc(
+            client,
+            "tools/list",
+            {"Authorization": f"Bearer {flow_access_exp['tokens']['access_token']}"},
+        ).status_code
+        == 401
+    )
+
+    # 2. Idle-expired grant -> 401 on /mcp and 400 invalid_grant on refresh.
+    flow_idle_exp = _complete_oauth_grant(client, client_name="Idle Exp Client")
+    with migrated_database_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                UPDATE oauth_grants
+                SET created_at = now() - interval '3 minutes',
+                    last_refreshed_at = now() - interval '2 minutes',
+                    idle_expires_at = now() - interval '1 minute'
+                WHERE client_id = :cid
+                """
+            ),
+            {"cid": UUID(flow_idle_exp["client"]["client_id"])},
+        )
+    assert (
+        rpc(
+            client,
+            "tools/list",
+            {"Authorization": f"Bearer {flow_idle_exp['tokens']['access_token']}"},
+        ).status_code
+        == 401
+    )
+    idle_refresh = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": flow_idle_exp["tokens"]["refresh_token"],
+            "client_id": flow_idle_exp["client"]["client_id"],
+        },
+    )
+    _assert_oauth_error(idle_refresh, 400, "invalid_grant")
+
+    # 3. Absolute-expired grant -> 401 on /mcp and 400 invalid_grant on refresh.
+    flow_abs_exp = _complete_oauth_grant(client, client_name="Abs Exp Client")
+    with migrated_database_engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                UPDATE oauth_grants
+                SET created_at = now() - interval '3 minutes',
+                    last_refreshed_at = now() - interval '2 minutes',
+                    idle_expires_at = now() - interval '1 minute',
+                    absolute_expires_at = now() - interval '1 minute'
+                WHERE client_id = :cid
+                """
+            ),
+            {"cid": UUID(flow_abs_exp["client"]["client_id"])},
+        )
+    assert (
+        rpc(
+            client,
+            "tools/list",
+            {"Authorization": f"Bearer {flow_abs_exp['tokens']['access_token']}"},
+        ).status_code
+        == 401
+    )
+    abs_refresh = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": flow_abs_exp["tokens"]["refresh_token"],
+            "client_id": flow_abs_exp["client"]["client_id"],
+        },
+    )
+    _assert_oauth_error(abs_refresh, 400, "invalid_grant")
+
+
+def test_elo_token_rejected_on_mcp_when_oauth_disabled(request, monkeypatch) -> None:
+    client = _configured_oauth_client(request, monkeypatch, enabled=True)
+    flow = _complete_oauth_grant(client, client_name="Toggle Client")
+    elo_headers = {"Authorization": f"Bearer {flow['tokens']['access_token']}"}
+    assert rpc(client, "tools/list", elo_headers).status_code == 200
+
+    state = client.app.state
+    state.settings = state.settings.model_copy(update={"mcp_oauth_enabled": False})
+    resp = rpc(client, "tools/list", elo_headers)
+    assert resp.status_code == 401
+
+
 def test_allowlist_removal_revokes_oauth_grants_on_mcp_and_refresh(
     request, monkeypatch, migrated_database_engine
 ) -> None:
     client = _configured_oauth_client(request, monkeypatch, enabled=True)
-    flow_mcp = _complete_oauth_grant(client, client_name="MCP Client")
-    flow_refresh = _complete_oauth_grant(client, client_name="Refresh Client")
+    flow_mcp = _complete_oauth_grant(
+        client, user_credential="fixture-token", client_name="MCP Client"
+    )
+    flow_refresh = _complete_oauth_grant(
+        client, user_credential="attacker-token", client_name="Refresh Client"
+    )
 
-    # Remove fixture.user@example.test from the allowlist.
+    # Remove both users from the allowlist.
     state = client.app.state
     state.settings = state.settings.model_copy(
         update={"google_allowed_emails": "another@example.test"}
@@ -1323,7 +1557,22 @@ def test_allowlist_removal_revokes_oauth_grants_on_mcp_and_refresh(
         "tools/list",
         {"Authorization": f"Bearer {flow_mcp['tokens']['access_token']}"},
     )
-    assert mcp_resp.status_code in (401, 403)
+    assert mcp_resp.status_code == 403
+    assert mcp_resp.json()["error"]["code"] == "account_not_allowed"
+
+    # Verify the /mcp call revoked only the MCP user's grant; the refresh user's
+    # grant is still active so the refresh call independently exercises revocation.
+    with migrated_database_engine.connect() as connection:
+        mcp_reason = connection.execute(
+            text("SELECT revoked_reason FROM oauth_grants WHERE client_id = :cid"),
+            {"cid": UUID(flow_mcp["client"]["client_id"])},
+        ).scalar_one()
+        refresh_revoked_before = connection.execute(
+            text("SELECT revoked_at FROM oauth_grants WHERE client_id = :cid"),
+            {"cid": UUID(flow_refresh["client"]["client_id"])},
+        ).scalar_one()
+    assert mcp_reason == "allowlist"
+    assert refresh_revoked_before is None
 
     refresh_resp = client.post(
         "/oauth/token",
@@ -1333,7 +1582,7 @@ def test_allowlist_removal_revokes_oauth_grants_on_mcp_and_refresh(
             "client_id": flow_refresh["client"]["client_id"],
         },
     )
-    assert refresh_resp.status_code in (400, 401, 403)
+    _assert_oauth_error(refresh_resp, 400, "invalid_grant")
 
     with migrated_database_engine.connect() as connection:
         reasons = (
@@ -1470,6 +1719,9 @@ def test_oauth_logs_omit_secrets_tokens_codes_verifiers_and_request_ids(
         )
         assert revoke.status_code == 200
     captured = capsys.readouterr()
+
+    assert '"event":"http_request_completed"' in captured.out
+    assert '"/v1/oauth/authorize-requests/{request_id}"' in captured.out
 
     sensitive_values = [
         registered["client_secret"],

@@ -76,7 +76,10 @@ def validate_redirect_uri(uri: str) -> str:
         not isinstance(uri, str)
         or not uri
         or len(uri) > _MAX_REDIRECT_URI_LENGTH
-        or any(char.isspace() for char in uri)
+        or any(
+            char.isspace() or char == "\\" or ord(char) < 0x20 or ord(char) == 0x7F
+            for char in uri
+        )
         or "#" in uri
     ):
         raise ValueError("redirect_uri is invalid")

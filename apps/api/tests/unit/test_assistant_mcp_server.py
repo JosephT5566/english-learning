@@ -452,3 +452,33 @@ def test_execute_propose_cards_rejects_nfc_expanded_term_over_max_length(
     create.assert_not_called()
     limiter.peek.assert_not_called()
     limiter.consume.assert_not_called()
+
+
+def test_request_scopes_fails_closed_for_http_requests_without_frozenset() -> None:
+    from types import SimpleNamespace
+
+    from app.assistant.mcp_server import _request_scopes
+    from app.oauth_core import SUPPORTED_SCOPES
+
+    assert _request_scopes(SimpleNamespace(request=None)) == SUPPORTED_SCOPES  # type: ignore[arg-type]
+    assert _request_scopes(
+        SimpleNamespace(
+            request=SimpleNamespace(
+                state=SimpleNamespace(mcp_scopes=frozenset({"mcp:read"}))
+            )
+        )  # type: ignore[arg-type]
+    ) == frozenset({"mcp:read"})
+    assert (
+        _request_scopes(
+            SimpleNamespace(request=SimpleNamespace(state=SimpleNamespace()))
+        )  # type: ignore[arg-type]
+        == frozenset()
+    )
+    assert (
+        _request_scopes(
+            SimpleNamespace(
+                request=SimpleNamespace(state=SimpleNamespace(mcp_scopes=["mcp:read"]))
+            )  # type: ignore[arg-type]
+        )
+        == frozenset()
+    )
