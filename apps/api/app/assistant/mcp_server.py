@@ -17,6 +17,7 @@ from app.assistant.tools import (
 )
 from app.config import Settings
 from app.errors import ApiError
+from app.oauth_core import SUPPORTED_SCOPES
 
 MCP_TOOL_NAMES = frozenset(
     {
@@ -26,6 +27,13 @@ MCP_TOOL_NAMES = frozenset(
         "propose_cards",
     }
 )
+
+TOOL_REQUIRED_SCOPES: dict[str, str] = {
+    "search_cards": "mcp:read",
+    "get_due_cards": "mcp:read",
+    "get_review_stats": "mcp:read",
+    "propose_cards": "mcp:propose",
+}
 
 # Matches mcp.server.lowlevel.server.Server.streamable_http_app localhost defaults.
 DEFAULT_MCP_ALLOWED_HOSTS: tuple[str, ...] = (
@@ -109,6 +117,14 @@ def build_mcp_transport_security(
     )
 
 
+def _request_scopes(context: ServerRequestContext) -> frozenset[str]:
+    request = context.request
+    scopes = getattr(getattr(request, "state", None), "mcp_scopes", None)
+    if isinstance(scopes, frozenset):
+        return scopes
+    return SUPPORTED_SCOPES
+
+
 def build_mcp_server(
     open_tools: Callable[
         [ServerRequestContext],
@@ -124,9 +140,10 @@ def build_mcp_server(
     """
 
     async def list_tools(
-        _context: ServerRequestContext,
+        context: ServerRequestContext,
         _params: types.PaginatedRequestParams | None,
     ) -> types.ListToolsResult:
+        scopes = _request_scopes(context)
         return types.ListToolsResult(
             tools=[
                 types.Tool(
@@ -136,6 +153,7 @@ def build_mcp_server(
                     annotations=_tool_annotations(spec),
                 )
                 for spec in _mcp_tools().values()
+                if TOOL_REQUIRED_SCOPES[spec.name] in scopes
             ]
         )
 
@@ -146,6 +164,12 @@ def build_mcp_server(
             name = params.name
             if name not in MCP_TOOL_NAMES:
                 return tool_result({"error": "invalid_tool_call"})
+            required_scope = TOOL_REQUIRED_SCOPES[name]
+            if required_scope not in _request_scopes(context):
+                request = context.request
+                if request is not None and hasattr(request, "state"):
+                    request.state.mcp_insufficient_scope = required_scope
+                return tool_result({"error": "tool_unavailable"})
             try:
                 arguments = validate_call(name, params.arguments or {}, settings)
             except ValueError as error:

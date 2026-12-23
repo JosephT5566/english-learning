@@ -27,6 +27,7 @@ from app.genai_consent import router as genai_consent_router
 from app.generation import VertexGenerationProvider
 from app.guest_export import router as guest_export_router
 from app.health import router as health_router
+from app.oauth import router as oauth_router
 from app.oauth_metadata import router as oauth_metadata_router
 from app.pending_proposal_routes import router as pending_proposal_router
 from app.rate_limit import RateLimiter
@@ -111,6 +112,7 @@ def create_app() -> FastAPI:
     app.include_router(extraction_router)
     app.include_router(assistant_router)
     app.include_router(mcp_router)
+    app.include_router(oauth_router)
     app.include_router(oauth_metadata_router)
     app.include_router(pending_proposal_router)
     app.include_router(reviews_router)
