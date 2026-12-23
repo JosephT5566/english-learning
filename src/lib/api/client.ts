@@ -1200,3 +1200,80 @@ export async function dismissCardProposal(proposalId: string): Promise<void> {
     );
   }
 }
+
+export type OAuthAuthorizeRequestDetails = {
+  client_name: string | null;
+  redirect_host: string;
+  redirect_is_loopback: boolean;
+  scopes: string[];
+  expires_at: string;
+};
+
+export type OAuthDecision = "approve" | "deny";
+
+export type OAuthDecisionResponse = {
+  redirect_url: string;
+};
+
+function isOAuthAuthorizeRequestDetails(
+  value: unknown,
+): value is OAuthAuthorizeRequestDetails {
+  return (
+    isRecord(value) &&
+    (value.client_name === null || typeof value.client_name === "string") &&
+    typeof value.redirect_host === "string" &&
+    typeof value.redirect_is_loopback === "boolean" &&
+    Array.isArray(value.scopes) &&
+    value.scopes.every((scope) => typeof scope === "string") &&
+    typeof value.expires_at === "string" &&
+    Number.isFinite(Date.parse(value.expires_at))
+  );
+}
+
+export async function getOAuthAuthorizeRequest(
+  requestId: string,
+): Promise<OAuthAuthorizeRequestDetails> {
+  const data = await authenticatedRequest(
+    `/v1/oauth/authorize-requests/${encodeURIComponent(requestId)}`,
+  );
+  if (!isOAuthAuthorizeRequestDetails(data)) {
+    throw new ApiClientError(
+      "The authorization request response was invalid.",
+      "invalid_response",
+      true,
+    );
+  }
+  return {
+    client_name: data.client_name,
+    redirect_host: data.redirect_host,
+    redirect_is_loopback: data.redirect_is_loopback,
+    scopes: data.scopes,
+    expires_at: data.expires_at,
+  };
+}
+
+export async function decideOAuthAuthorizeRequest(
+  requestId: string,
+  decision: OAuthDecision,
+): Promise<OAuthDecisionResponse> {
+  const data = await authenticatedRequest(
+    `/v1/oauth/authorize-requests/${encodeURIComponent(requestId)}/decision`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision }),
+    },
+  );
+  if (
+    !isRecord(data) ||
+    typeof data.redirect_url !== "string" ||
+    data.redirect_url.trim().length === 0
+  ) {
+    throw new ApiClientError(
+      "The authorization decision response was invalid.",
+      "invalid_response",
+      true,
+    );
+  }
+  return { redirect_url: data.redirect_url };
+}

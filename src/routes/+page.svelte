@@ -8,6 +8,7 @@
   import GoogleAuthButton from "$lib/components/GoogleAuthButton.svelte";
   import { authSession, authOffline, isSignedIn } from "$lib/stores/auth";
   import { hasPracticedToday, localReviewDate } from "$lib/review/activity";
+  import { readSavedOAuthRequestId } from "$lib/oauth/request";
 
   let today = $state<Date | null>(null);
   let todayDate = $derived(today ? localReviewDate(today) : "");
@@ -50,6 +51,14 @@
     }
     refreshDate();
     return () => clearTimeout(timer);
+  });
+
+  let oauthRestored = false;
+  $effect(() => {
+    if (oauthRestored || $authSession.kind !== "authenticated") return;
+    if (!readSavedOAuthRequestId()) return;
+    oauthRestored = true;
+    void goto(resolve("/oauth/authorize"));
   });
 </script>
 

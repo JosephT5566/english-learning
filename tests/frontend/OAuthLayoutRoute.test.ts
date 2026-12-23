@@ -18,7 +18,10 @@ vi.mock("$lib/auth", () => ({
 
 import { load } from "../../src/routes/+layout";
 
-function makeLoadEvent(urlString: string, routeId: string) {
+function makeLoadEvent<RouteId extends "/oauth/authorize" | "/decks">(
+  urlString: string,
+  routeId: RouteId,
+) {
   return {
     url: new URL(urlString),
     params: {},

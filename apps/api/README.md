@@ -322,6 +322,73 @@ clients are out of scope and CORS `allow_headers` is intentionally unchanged.
 Legacy handshake-era clients use the SDK's stateless fallback, which the tests
 do not exercise.
 
+### MCP OAuth 2.1 setup
+
+Long-lived external MCP clients can authenticate with built-in OAuth 2.1
+(`elo_` access tokens, `elx_` refresh tokens, PKCE S256, and constrained
+dynamic client registration) while existing `ela_` Bearer tokens continue to
+work unchanged on `/mcp`.
+
+Prerequisites and configuration:
+
+1. Apply database migration `20261223_0012` (`alembic upgrade head`) before
+   enabling OAuth so the six `oauth_*` tables exist.
+2. Keep `MCP_ALLOWED_HOSTS` configured for your public API hostname (for
+   example `["your-service.a.run.app","your-service.a.run.app:*"]`) so external
+   MCP requests pass DNS-rebinding checks.
+3. Enable OAuth with:
+   - `MCP_OAUTH_ENABLED=true` (defaults to `false`; when `false`, all OAuth
+     endpoints return 404 and `/mcp` keeps its existing 401 header)
+   - `MCP_OAUTH_ISSUER_URL=https://<api-host>` (exact HTTPS origin without path,
+     query, fragment, or trailing slash; HTTP is allowed only for `localhost` or
+     `127.0.0.1`)
+   - `OAUTH_CONSENT_FRONTEND_ORIGIN=https://<frontend-origin>` (exact HTTP(S)
+     origin that must also be present in `CORS_ALLOWED_ORIGINS`)
+   - `OAUTH_CONSENT_FRONTEND_BASE_PATH=/english-learning` (optional static
+     subpath without trailing slash; defaults to `""`)
+4. Optional TTL and DCR limit overrides (`OAUTH_ACCESS_TTL_SECONDS`,
+   `OAUTH_REFRESH_IDLE_TTL_SECONDS`, `OAUTH_REFRESH_ABSOLUTE_TTL_SECONDS`,
+   `OAUTH_REFRESH_REUSE_GRACE_SECONDS`,
+   `OAUTH_AUTHORIZATION_REQUEST_TTL_SECONDS`,
+   `OAUTH_AUTHORIZATION_CODE_TTL_SECONDS`, `OAUTH_DCR_MAX_CLIENTS`,
+   `OAUTH_DCR_REGISTRATIONS_PER_HOUR`, `OAUTH_DCR_STALE_CLIENT_DAYS`) are
+   documented in `apps/api/.env.example` and
+   `deploy/cloud-run/release.env.example` and forwarded to Cloud Run only when
+   non-empty.
+
+### Live Codex CLI verification (maintainer-run, not yet verified)
+
+The steps below are an operational checklist for the maintainer against a
+zero-traffic candidate revision after running migration `20261223_0012` and
+enabling `MCP_OAUTH_ENABLED=true`. They are not verified by automated tests.
+
+1. Confirm metadata and unauthenticated `/mcp` challenge on the candidate URL:
+   - `GET https://<api-host>/.well-known/oauth-protected-resource/mcp`
+   - `GET https://<api-host>/.well-known/oauth-authorization-server`
+   - `POST https://<api-host>/mcp` without auth returns `401` with
+     `WWW-Authenticate: Bearer resource_metadata="...", scope="mcp:read mcp:propose"`
+2. Register the MCP server in Codex CLI:
+   ```bash
+   codex mcp add english-learning --url https://<api-host>/mcp
+   ```
+3. Complete browser login and consent:
+   ```bash
+   codex mcp login english-learning
+   ```
+   Verify the browser lands on `<consent-origin><base-path>/oauth/authorize`,
+   signs in with Google if needed, displays the signed-in email, unverified
+   client name, redirect host, loopback warning, and scopes, and redirects back
+   to the loopback callback only after clicking Approve.
+4. Exercise an allowed MCP tool call (such as `get_due_cards` or
+   `get_review_stats`) and verify it returns your owner-scoped data.
+5. Verify token refresh works across access-token expiry (rotation issues a new
+   `elo_`/`elx_` pair).
+6. Verify revocation and rollback:
+   - Revoke the token via `POST https://<api-host>/oauth/revoke` (or log out
+     from the client) and confirm subsequent `/mcp` calls return `401`.
+   - Rollback: set `MCP_OAUTH_ENABLED=false` (or shift traffic back to the
+     previous revision); existing `ela_` Bearer clients continue to work.
+
 ## Per-owner rate limits
 
 REST semantic search, assistant `search_cards` (JSON and SSE), and MCP
