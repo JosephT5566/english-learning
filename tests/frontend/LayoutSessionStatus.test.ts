@@ -12,7 +12,10 @@ vi.mock("$app/state", () => ({
   },
   navigating: { to: null },
 }));
-vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
+vi.mock("$app/navigation", () => ({
+  afterNavigate: vi.fn(),
+  goto: vi.fn(),
+}));
 vi.mock("$lib/auth", () => ({
   watchSession: () => () => {},
   signOut: vi.fn(),

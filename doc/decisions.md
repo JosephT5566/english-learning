@@ -1656,3 +1656,17 @@ client name" note, "Unnamed client" fallback, plain-English scope descriptions,
 localized Created and Last refreshed timestamps, Active/Expired status, and a
 Revoke action. `src/lib/components/AccountMenu.svelte` links signed-in
 (non-guest) users to `resolve("/oauth/clients")` as "Connected MCP clients".
+
+- 2026-12-24: Adopted a fixed-viewport App Shell and streamlined navigation
+  (Issue #173). `.app` is locked to `100dvh` (`100vh` fallback) with `overflow: hidden`,
+  the gradient background lives on a dedicated fixed `.app-bg` layer instead of
+  `body` `background-attachment: fixed`, and `<main id="main-content">` is the
+  sole vertical scroll container (resetting `scrollTop = 0` on route changes
+  without a hash anchor; `/assistant` retains message-list-only scrolling).
+  `Header.svelte` uses a 3-zone grid (`1fr auto 1fr`) with a top-left hamburger
+  button opening a left `Sheet` drawer (all routes plus account/app actions),
+  desktop core links (`Review`, `Decks`, `Assistant`, or `Guest review`), a
+  centered App Icon Home link, and right utility links (`Search`, `Pending
+proposals`, `AccountMenu`). On mobile (`< 48rem`), a fixed floating pill
+  bottom navigation bar exposes the core destinations and reserves bottom
+  padding inside `<main>`.

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/svelte";
+import { render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Header from "../../src/routes/Header.svelte";
 import { authSession, authNotice, signInOpen } from "$lib/stores/auth";
@@ -73,7 +73,7 @@ afterEach(() => {
 });
 
 describe("Header pending proposals nav item and badge", () => {
-  it("renders a 6th private nav item after Assistant with resolve path, aria-current, and accessible count badge", async () => {
+  it("renders Pending proposals utility link after Search with resolve path, aria-current, and accessible count badge", async () => {
     routeState.page.url = new URL("https://example.test/card-proposals");
     api.listCardProposals.mockResolvedValue([
       makeProposal(0),
@@ -93,10 +93,11 @@ describe("Header pending proposals nav item and badge", () => {
     expect(inboxLink).toHaveAttribute("href", "/card-proposals");
     expect(inboxLink).toHaveAttribute("aria-current", "page");
 
-    const navLinks = screen.getAllByRole("link");
-    expect(navLinks).toHaveLength(6);
-    expect(navLinks[4]).toHaveAccessibleName("Assistant");
-    expect(navLinks[5]).toBe(inboxLink);
+    const header = screen.getByRole("banner");
+    const headerLinks = within(header).getAllByRole("link");
+    expect(headerLinks).toHaveLength(6);
+    expect(headerLinks[4]).toHaveAccessibleName("Search");
+    expect(headerLinks[5]).toBe(inboxLink);
 
     await waitFor(() =>
       expect(inboxLink).toHaveAccessibleName(/Pending proposals.*3/i),
