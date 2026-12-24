@@ -674,15 +674,6 @@
     padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
     color: #20394e;
   }
-  @media (max-width: 47.999rem) {
-    .assistant-page {
-      margin-top: 0.5rem;
-      padding-bottom: 0.35rem;
-    }
-    .heading-row {
-      padding-bottom: 0.5rem;
-    }
-  }
   .heading-row {
     display: flex;
     flex-wrap: wrap;
@@ -691,6 +682,15 @@
     gap: 1rem;
     flex-shrink: 0;
     padding-bottom: 1rem;
+  }
+  @media (max-width: 47.999rem) {
+    .assistant-page {
+      margin-top: 0.5rem;
+      padding-bottom: 0.35rem;
+    }
+    .heading-row {
+      padding-bottom: 0.5rem;
+    }
   }
   .message-list {
     flex: 1;

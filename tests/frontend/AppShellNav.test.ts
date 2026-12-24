@@ -71,15 +71,18 @@ describe("App shell header and drawer navigation", () => {
 
     const openMenu = screen.getByRole("button", { name: "Open menu" });
     expect(openMenu).toHaveAttribute("aria-expanded", "false");
-    expect(openMenu.getAttribute("aria-controls")).toBeTruthy();
+    const controlsId = openMenu.getAttribute("aria-controls");
+    expect(controlsId).toBeTruthy();
 
     const header = screen.getByRole("banner");
     const homeLinks = within(header).getAllByRole("link", { name: "Home" });
     expect(homeLinks).toHaveLength(1);
-    const homeIcon = homeLinks[0].querySelector(
-      'img[src$="/icons/icon-192.png"]',
-    );
+    const homeIcon = homeLinks[0].querySelector("img");
     expect(homeIcon).not.toBeNull();
+    expect(homeIcon).toHaveAttribute(
+      "src",
+      "/english-learning/icons/icon-192.png",
+    );
     expect(homeLinks[0].querySelector("svg")).toBeNull();
 
     expect(
@@ -92,6 +95,7 @@ describe("App shell header and drawer navigation", () => {
     await fireEvent.click(openMenu);
 
     const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveAttribute("id", controlsId!);
     expect(openMenu).toHaveAttribute("aria-expanded", "true");
 
     for (const label of ["Home", "Review", "Decks", "Search", "Assistant"]) {

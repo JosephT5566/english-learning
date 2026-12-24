@@ -73,7 +73,7 @@ afterEach(() => {
 });
 
 describe("Header pending proposals nav item and badge", () => {
-  it("renders a 6th private nav item after Assistant with resolve path, aria-current, and accessible count badge", async () => {
+  it("renders Pending proposals utility link after Search with resolve path, aria-current, and accessible count badge", async () => {
     routeState.page.url = new URL("https://example.test/card-proposals");
     api.listCardProposals.mockResolvedValue([
       makeProposal(0),

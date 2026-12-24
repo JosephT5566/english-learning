@@ -318,18 +318,19 @@
   <Sheet.Content
     id="app-nav-drawer"
     side="left"
-    class="nav-drawer-sheet w-[min(19rem,80vw)] gap-0 border-r border-[#4075a6]/20 bg-[#f4f8fc] p-0 text-[#20394e] shadow-xl"
+    class="gap-0 border-r border-[#4075a6]/20 bg-[#f4f8fc] p-0 text-[#20394e] shadow-xl"
     onCloseAutoFocus={(event) => {
-      if (warningOpen || $signInOpen) return;
       event.preventDefault();
-      menuTrigger?.focus();
+      if (!warningOpen && !$signInOpen) {
+        menuTrigger?.focus();
+      }
     }}
     onkeydown={(event) => {
       if (event.key !== "Escape") event.stopPropagation();
     }}
   >
     <Sheet.Header
-      class="flex-row items-center gap-3 border-b border-[#4075a6]/15 px-4 py-3.5 pr-12"
+      class="flex-row items-center gap-3 border-b border-[#4075a6]/15 px-4 py-3.5 pr-14"
     >
       <img
         src={`${base}/icons/icon-192.png`}
@@ -423,7 +424,7 @@
       <div class="drawer-divider" role="separator"></div>
 
       <div class="drawer-actions">
-        {#if $isSignedIn && $authSession.kind !== "guest"}
+        {#if $isSignedIn}
           <a
             class="drawer-action-link"
             href={oauthClientsPath}
@@ -550,7 +551,6 @@
     align-items: center;
     gap: 0.5rem;
     justify-self: start;
-    min-width: 0;
   }
 
   .header-center {
@@ -564,7 +564,6 @@
     align-items: center;
     gap: 0.35rem;
     justify-self: end;
-    min-width: 0;
   }
 
   .icon-trigger,
@@ -893,6 +892,20 @@
     gap: 0.25rem;
   }
 
+  :global(#app-nav-drawer) {
+    width: min(19rem, 80vw);
+    max-width: min(19rem, 80vw);
+  }
+
+  :global(#app-nav-drawer [data-slot="sheet-close"]) {
+    top: 0.5rem;
+    right: 0.5rem;
+    width: 2.75rem;
+    height: 2.75rem;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
   :global(.account-dialog-overlay) {
     position: fixed;
     inset: 0;
@@ -936,6 +949,19 @@
     }
 
     .mobile-bottom-nav {
+      display: none;
+    }
+  }
+
+  @media (min-width: 48rem) and (max-width: 56rem) {
+    .desktop-nav a {
+      gap: 0.25rem;
+      min-height: 2.75rem;
+      padding: 0 0.65rem;
+      font-size: 0.84rem;
+    }
+
+    .desktop-nav a :global(svg) {
       display: none;
     }
   }

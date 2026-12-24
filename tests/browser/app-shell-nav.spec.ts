@@ -511,3 +511,68 @@ test("home page has no horizontal overflow at 390x844", async ({ page }) => {
     ),
   ).toBe(true);
 });
+
+for (const width of [320, 768, 800]) {
+  test(`signed-in header zones do not overlap .brand-link at ${width}px width`, async ({
+    page,
+  }) => {
+    await seedSignedIn(page, `app-shell-no-overlap-${width}`);
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${root}/review`);
+
+    const header = page.getByRole("banner");
+    await expect(header.locator(".brand-link")).toBeVisible();
+
+    const geometry = await page.evaluate(() => {
+      const brand = document.querySelector<HTMLElement>("header .brand-link");
+      const leftZone = document.querySelector<HTMLElement>(
+        "header .header-left",
+      );
+      const rightZone = document.querySelector<HTMLElement>(
+        "header .header-right",
+      );
+      if (!brand || !leftZone || !rightZone) {
+        throw new Error("Missing header zones");
+      }
+
+      const visibleRects = (root: HTMLElement) =>
+        Array.from(root.querySelectorAll<HTMLElement>("a, button"))
+          .filter((el) => {
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          })
+          .map((el) => el.getBoundingClientRect());
+
+      const brandRect = brand.getBoundingClientRect();
+      const leftRects = visibleRects(leftZone);
+      const rightRects = visibleRects(rightZone);
+
+      return {
+        brandLeft: brandRect.left,
+        brandRight: brandRect.right,
+        brandCenter: (brandRect.left + brandRect.right) / 2,
+        leftZoneRight: Math.max(
+          leftZone.getBoundingClientRect().right,
+          ...leftRects.map((r) => r.right),
+        ),
+        rightZoneLeft: Math.min(
+          rightZone.getBoundingClientRect().left,
+          ...rightRects.map((r) => r.left),
+        ),
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      };
+    });
+
+    expect(geometry.leftZoneRight).toBeLessThanOrEqual(
+      geometry.brandLeft + 0.5,
+    );
+    expect(geometry.rightZoneLeft).toBeGreaterThanOrEqual(
+      geometry.brandRight - 0.5,
+    );
+    expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.innerWidth);
+    if (width >= 768) {
+      expect(Math.abs(geometry.brandCenter - width / 2)).toBeLessThanOrEqual(8);
+    }
+  });
+}

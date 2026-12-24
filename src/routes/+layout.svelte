@@ -149,9 +149,13 @@
     box-sizing: border-box;
   }
 
-  @media (max-width: 47.999rem) {
+  main.has-bottom-nav {
+    padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+  }
+
+  @media (min-width: 48rem) {
     main.has-bottom-nav {
-      padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+      padding-bottom: 0;
     }
   }
 
