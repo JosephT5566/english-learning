@@ -7,15 +7,26 @@
   import { dev } from "$app/environment";
   import { base, resolve } from "$app/paths";
   import { page, navigating } from "$app/state";
-  import { goto } from "$app/navigation";
-  import { authOffline } from "$lib/stores/auth";
+  import { afterNavigate, goto } from "$app/navigation";
+  import { authOffline, authSession } from "$lib/stores/auth";
   import { registerPwa } from "$lib/pwa/register";
 
   let { children } = $props();
+  let mainEl = $state<HTMLElement | null>(null);
   let isHome = $derived(
     page.url.pathname === resolve("/") ||
       (base !== "" && page.url.pathname === base),
   );
+  let hasBottomNav = $derived(
+    $authSession.kind === "guest" ||
+      $authSession.kind === "authenticated" ||
+      $authSession.kind === "expired",
+  );
+  afterNavigate(({ to }) => {
+    if (!to?.url.hash && mainEl) {
+      mainEl.scrollTop = 0;
+    }
+  });
   onMount(() => {
     const launch = document.getElementById("startup-launch");
     // Reveal the hydrated app after Svelte flushes the restored session state.
@@ -50,6 +61,7 @@
 </script>
 
 <div class="app">
+  <div class="app-bg" aria-hidden="true"></div>
   <a class="skip-link" href="#main-content">Skip to content</a>
 
   <Header />
@@ -57,7 +69,12 @@
     <SessionStatus />
   {/if}
 
-  <main id="main-content" tabindex="-1">
+  <main
+    id="main-content"
+    bind:this={mainEl}
+    class:has-bottom-nav={hasBottomNav}
+    tabindex="-1"
+  >
     {@render children()}
   </main>
 </div>
@@ -68,7 +85,34 @@
     isolation: isolate;
     display: flex;
     flex-direction: column;
-    min-height: 100dvh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  @supports not (height: 100dvh) {
+    .app {
+      height: 100vh;
+    }
+  }
+
+  .app-bg {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-color: var(--color-bg-1);
+    background-image:
+      radial-gradient(
+        50% 50% at 50% 50%,
+        rgba(255, 255, 255, 0.75) 0%,
+        rgba(255, 255, 255, 0) 100%
+      ),
+      linear-gradient(
+        180deg,
+        var(--color-bg-0) 0%,
+        var(--color-bg-1) 15%,
+        var(--color-bg-2) 50%
+      );
   }
 
   .skip-link {
@@ -95,12 +139,20 @@
 
   main {
     flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     width: 100%;
-    max-width: 64rem;
-    margin: 0 auto;
+    padding-inline: max(0px, calc((100% - 64rem) / 2));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     box-sizing: border-box;
+  }
+
+  @media (max-width: 47.999rem) {
+    main.has-bottom-nav {
+      padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+    }
   }
 
   main:focus {

@@ -1,22 +1,29 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import { resolve } from "$app/paths";
+  import { base, resolve } from "$app/paths";
   import { goto } from "$app/navigation";
   import { signOut, leaveGuestSession, getGuestTimeRemaining } from "$lib/auth";
   import { pendingReviewInfo } from "$lib/review/pending";
   import { onDestroy, onMount, untrack } from "svelte";
-  import { authSession, authNotice, signInOpen } from "$lib/stores/auth";
+  import { on } from "svelte/events";
+  import {
+    authSession,
+    authNotice,
+    signInOpen,
+    isSignedIn,
+  } from "$lib/stores/auth";
   import {
     getPendingProposalsCountRevision,
     pendingProposalsCount,
     setPendingProposalsCount,
   } from "$lib/stores/cardProposals";
-  import { pwaUpdate } from "$lib/pwa/register";
+  import { pwaUpdate, reloadForUpdate } from "$lib/pwa/register";
   import AccountMenu from "$lib/components/AccountMenu.svelte";
   import GoogleAuthButton from "$lib/components/GoogleAuthButton.svelte";
+  import * as Sheet from "$lib/components/ui/sheet";
   import { Dialog } from "bits-ui";
   import { browser } from "$app/environment";
-  import { isSignedIn } from "$lib/stores/auth";
+  import MenuIcon from "@lucide/svelte/icons/menu";
   import HouseIcon from "@lucide/svelte/icons/house";
   import PlayingCardsFunIcon from "@lucide/svelte/icons/playing-cards-fan";
   import WalletCardsIcon from "@lucide/svelte/icons/wallet-cards";
@@ -32,11 +39,32 @@
     $authSession.kind === "signed-out" ? homePath : resolve("/review"),
   );
   let warningOpen = $state(false);
+  let drawerOpen = $state(false);
+  let menuTrigger = $state<HTMLButtonElement | null>(null);
   let guestRemaining = $derived(
     $authSession.kind === "guest" ? getGuestTimeRemaining() : 0,
   );
+  let showPrimaryNav = $derived(
+    $authSession.kind === "guest" ||
+      $authSession.kind === "authenticated" ||
+      $authSession.kind === "expired",
+  );
   let showPrivateNav = $derived(
     $authSession.kind === "authenticated" || $authSession.kind === "expired",
+  );
+  // bits-ui attaches its outside-dismiss listeners shortly after the drawer opens
+  // (and later still on reopen), so a quick backdrop tap can be missed. Close the
+  // drawer ourselves when the backdrop is tapped.
+  onMount(() =>
+    on(document, "pointerdown", (event) => {
+      if (!drawerOpen) return;
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest('[data-slot="sheet-overlay"]')
+      )
+        drawerOpen = false;
+    }),
   );
   onMount(() => {
     const update = () => {
@@ -66,6 +94,19 @@
   let searchPath = $derived(resolve("/search"));
   let assistantPath = $derived(resolve("/assistant"));
   let cardProposalsPath = $derived(resolve("/card-proposals"));
+  let oauthClientsPath = $derived(resolve("/oauth/clients"));
+  let homeActive = $derived(
+    page.url.pathname === homePath || (base !== "" && page.url.pathname === base),
+  );
+  let reviewActive = $derived(page.url.pathname === reviewPath);
+  let decksActive = $derived(
+    page.url.pathname.startsWith(decksPath) ||
+      page.url.pathname.includes("/cards/"),
+  );
+  let searchActive = $derived(page.url.pathname === searchPath);
+  let assistantActive = $derived(page.url.pathname === assistantPath);
+  let proposalsActive = $derived(page.url.pathname === cardProposalsPath);
+  let oauthClientsActive = $derived(page.url.pathname === oauthClientsPath);
   let pendingProposalLabel = $derived(
     $pendingProposalsCount > 0
       ? `Pending proposals (${$pendingProposalsCount})`
@@ -116,84 +157,108 @@
 </script>
 
 <header>
-  <nav
-    aria-label="Primary navigation"
-    hidden={$authSession.kind !== "guest" &&
-      $authSession.kind !== "authenticated" &&
-      $authSession.kind !== "expired"}
-  >
-    <ul>
-      <li>
-        <a
-          href={homePath}
-          aria-label="Home"
-          title="Home"
-          aria-current={page.url.pathname === homePath ? "page" : undefined}
-          ><HouseIcon size={20} aria-hidden="true" /></a
-        >
-      </li>
-      <li>
-        <a
-          href={reviewPath}
-          aria-label={showPrivateNav ? "Review" : "Guest review"}
-          title={showPrivateNav ? "Review" : "Guest review"}
-          aria-current={page.url.pathname === reviewPath ? "page" : undefined}
-          ><PlayingCardsFunIcon size={20} aria-hidden="true" /></a
-        >
-      </li>
-      {#if showPrivateNav}
+  <div class="header-left">
+    <button
+      type="button"
+      class="icon-trigger"
+      bind:this={menuTrigger}
+      aria-label="Open menu"
+      title="Open menu"
+      aria-expanded={drawerOpen}
+      aria-controls="app-nav-drawer"
+      onclick={() => (drawerOpen = !drawerOpen)}
+    >
+      <MenuIcon size={20} aria-hidden="true" />
+    </button>
+
+    <nav
+      class="desktop-nav"
+      aria-label="Primary navigation"
+      hidden={!showPrimaryNav}
+    >
+      <ul>
         <li>
           <a
-            href={`${decksPath}?language=${language}`}
-            aria-label="Decks"
-            title="Decks"
-            aria-current={page.url.pathname.startsWith(decksPath) ||
-            page.url.pathname.includes("/cards/")
-              ? "page"
-              : undefined}><WalletCardsIcon size={20} aria-hidden="true" /></a
+            href={reviewPath}
+            aria-current={reviewActive ? "page" : undefined}
           >
+            <PlayingCardsFunIcon size={18} aria-hidden="true" />
+            <span>{showPrivateNav ? "Review" : "Guest review"}</span>
+          </a>
         </li>
-        <li>
-          <a
-            href={searchPath}
-            aria-label="Search"
-            title="Search"
-            aria-current={page.url.pathname === searchPath ? "page" : undefined}
-            ><SearchIcon size={20} aria-hidden="true" /></a
-          >
-        </li>
-        <li>
-          <a
-            href={assistantPath}
-            aria-label="Assistant"
-            title="Assistant"
-            aria-current={page.url.pathname === assistantPath
-              ? "page"
-              : undefined}><MessageCircleIcon size={20} aria-hidden="true" /></a
-          >
-        </li>
-        <li>
-          <a
-            href={cardProposalsPath}
-            aria-label={pendingProposalLabel}
-            title={pendingProposalLabel}
-            aria-current={page.url.pathname === cardProposalsPath
-              ? "page"
-              : undefined}
-            ><InboxIcon size={20} aria-hidden="true" />{#if pendingProposalBadge}<span
-                class="nav-badge"
-                aria-hidden="true">{pendingProposalBadge}</span
-              >{/if}</a
-          >
-        </li>
-      {/if}
-    </ul>
-  </nav>
-  <div class="account-control">
-    {#if $authSession.kind === "guest"}<button
+        {#if showPrivateNav}
+          <li>
+            <a
+              href={`${decksPath}?language=${language}`}
+              aria-current={decksActive ? "page" : undefined}
+            >
+              <WalletCardsIcon size={18} aria-hidden="true" />
+              <span>Decks</span>
+            </a>
+          </li>
+          <li>
+            <a
+              href={assistantPath}
+              aria-current={assistantActive ? "page" : undefined}
+            >
+              <MessageCircleIcon size={18} aria-hidden="true" />
+              <span>Assistant</span>
+            </a>
+          </li>
+        {/if}
+      </ul>
+    </nav>
+  </div>
+
+  <div class="header-center">
+    <a
+      class="brand-link"
+      href={homePath}
+      aria-label="Home"
+      title="Home"
+      aria-current={homeActive ? "page" : undefined}
+    >
+      <img
+        src={`${base}/icons/icon-192.png`}
+        alt=""
+        width="36"
+        height="36"
+        class="brand-icon"
+      />
+    </a>
+  </div>
+
+  <div class="header-right">
+    {#if showPrivateNav}
+      <a
+        class="utility-link"
+        href={searchPath}
+        aria-label="Search"
+        title="Search"
+        aria-current={searchActive ? "page" : undefined}
+      >
+        <SearchIcon size={20} aria-hidden="true" />
+      </a>
+      <a
+        class="utility-link"
+        href={cardProposalsPath}
+        aria-label={pendingProposalLabel}
+        title={pendingProposalLabel}
+        aria-current={proposalsActive ? "page" : undefined}
+      >
+        <InboxIcon size={20} aria-hidden="true" />{#if pendingProposalBadge}<span
+            class="nav-badge"
+            aria-hidden="true">{pendingProposalBadge}</span
+          >{/if}
+      </a>
+    {/if}
+    {#if $authSession.kind === "guest"}
+      <button
+        type="button"
         class="sign-in-pill"
         onclick={() => signInOpen.set(true)}>Sign in</button
-      >{/if}
+      >
+    {/if}
     <AccountMenu
       profile={$authSession.kind === "authenticated" ||
       $authSession.kind === "expired"
@@ -213,6 +278,212 @@
     />
   </div>
 </header>
+
+<nav
+  class="mobile-bottom-nav"
+  aria-label="Primary navigation"
+  hidden={!showPrimaryNav}
+>
+  <ul>
+    <li>
+      <a href={reviewPath} aria-current={reviewActive ? "page" : undefined}>
+        <PlayingCardsFunIcon size={20} aria-hidden="true" />
+        <span>{showPrivateNav ? "Review" : "Guest review"}</span>
+      </a>
+    </li>
+    {#if showPrivateNav}
+      <li>
+        <a
+          href={`${decksPath}?language=${language}`}
+          aria-current={decksActive ? "page" : undefined}
+        >
+          <WalletCardsIcon size={20} aria-hidden="true" />
+          <span>Decks</span>
+        </a>
+      </li>
+      <li>
+        <a
+          href={assistantPath}
+          aria-current={assistantActive ? "page" : undefined}
+        >
+          <MessageCircleIcon size={20} aria-hidden="true" />
+          <span>Assistant</span>
+        </a>
+      </li>
+    {/if}
+  </ul>
+</nav>
+
+<Sheet.Root bind:open={drawerOpen}>
+  <Sheet.Content
+    id="app-nav-drawer"
+    side="left"
+    class="nav-drawer-sheet w-[min(19rem,80vw)] gap-0 border-r border-[#4075a6]/20 bg-[#f4f8fc] p-0 text-[#20394e] shadow-xl"
+    onCloseAutoFocus={(event) => {
+      if (warningOpen || $signInOpen) return;
+      event.preventDefault();
+      menuTrigger?.focus();
+    }}
+    onkeydown={(event) => {
+      if (event.key !== "Escape") event.stopPropagation();
+    }}
+  >
+    <Sheet.Header
+      class="flex-row items-center gap-3 border-b border-[#4075a6]/15 px-4 py-3.5 pr-12"
+    >
+      <img
+        src={`${base}/icons/icon-192.png`}
+        alt=""
+        width="28"
+        height="28"
+        class="drawer-brand-icon"
+      />
+      <Sheet.Title class="text-base font-bold text-[#20394e]">Menu</Sheet.Title>
+      <Sheet.Description class="sr-only">
+        Navigation links and account actions.
+      </Sheet.Description>
+    </Sheet.Header>
+
+    <div class="drawer-scroll">
+      <nav class="drawer-nav" aria-label="Drawer navigation">
+        <ul>
+          <li>
+            <a
+              href={homePath}
+              aria-current={homeActive ? "page" : undefined}
+              onclick={() => (drawerOpen = false)}
+            >
+              <HouseIcon size={18} aria-hidden="true" />
+              <span>Home</span>
+            </a>
+          </li>
+          {#if showPrimaryNav}
+            <li>
+              <a
+                href={reviewPath}
+                aria-current={reviewActive ? "page" : undefined}
+                onclick={() => (drawerOpen = false)}
+              >
+                <PlayingCardsFunIcon size={18} aria-hidden="true" />
+                <span>{showPrivateNav ? "Review" : "Guest review"}</span>
+              </a>
+            </li>
+          {/if}
+          {#if showPrivateNav}
+            <li>
+              <a
+                href={`${decksPath}?language=${language}`}
+                aria-current={decksActive ? "page" : undefined}
+                onclick={() => (drawerOpen = false)}
+              >
+                <WalletCardsIcon size={18} aria-hidden="true" />
+                <span>Decks</span>
+              </a>
+            </li>
+            <li>
+              <a
+                href={searchPath}
+                aria-current={searchActive ? "page" : undefined}
+                onclick={() => (drawerOpen = false)}
+              >
+                <SearchIcon size={18} aria-hidden="true" />
+                <span>Search</span>
+              </a>
+            </li>
+            <li>
+              <a
+                href={assistantPath}
+                aria-current={assistantActive ? "page" : undefined}
+                onclick={() => (drawerOpen = false)}
+              >
+                <MessageCircleIcon size={18} aria-hidden="true" />
+                <span>Assistant</span>
+              </a>
+            </li>
+            <li>
+              <a
+                href={cardProposalsPath}
+                aria-label={pendingProposalLabel}
+                aria-current={proposalsActive ? "page" : undefined}
+                onclick={() => (drawerOpen = false)}
+              >
+                <InboxIcon size={18} aria-hidden="true" />
+                <span class="drawer-link-label">Pending proposals</span>
+                {#if $pendingProposalsCount > 0}
+                  <span class="drawer-count" aria-hidden="true"
+                    >{$pendingProposalsCount}</span
+                  >
+                {/if}
+              </a>
+            </li>
+          {/if}
+        </ul>
+      </nav>
+
+      <div class="drawer-divider" role="separator"></div>
+
+      <div class="drawer-actions">
+        {#if $isSignedIn && $authSession.kind !== "guest"}
+          <a
+            class="drawer-action-link"
+            href={oauthClientsPath}
+            aria-current={oauthClientsActive ? "page" : undefined}
+            onclick={() => (drawerOpen = false)}
+          >
+            Connected MCP clients
+          </a>
+        {/if}
+        {#if $pwaUpdate}
+          <button
+            type="button"
+            class="drawer-action-button"
+            onclick={() => {
+              drawerOpen = false;
+              reloadForUpdate();
+            }}
+          >
+            Reload to update
+          </button>
+        {/if}
+        {#if $isSignedIn}
+          <button
+            type="button"
+            class="drawer-action-button"
+            onclick={() => {
+              drawerOpen = false;
+              handleSignOut();
+            }}
+          >
+            Sign out
+          </button>
+        {:else}
+          <button
+            type="button"
+            class="drawer-action-button"
+            onclick={() => {
+              drawerOpen = false;
+              signInOpen.set(true);
+            }}
+          >
+            Sign in
+          </button>
+        {/if}
+        {#if $authSession.kind === "guest"}
+          <button
+            type="button"
+            class="drawer-action-button"
+            onclick={() => {
+              drawerOpen = false;
+              void leaveGuest();
+            }}
+          >
+            Leave guest practice
+          </button>
+        {/if}
+      </div>
+    </div>
+  </Sheet.Content>
+</Sheet.Root>
 
 <Dialog.Root bind:open={$signInOpen}>
   <Dialog.Portal>
@@ -261,35 +532,367 @@
 <style>
   header {
     position: relative;
-    z-index: 10;
-    display: flex;
-    justify-content: center;
+    z-index: 20;
+    flex-shrink: 0;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
-    padding: 0.75rem 1rem 0.25rem;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    background: rgba(235, 243, 250, 0.72);
+    border-bottom: 1px solid rgba(64, 117, 166, 0.14);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
   }
 
-  .account-control {
+  .header-left {
     display: flex;
-    gap: 0.4rem;
     align-items: center;
-    position: absolute;
-    right: 1rem;
-    top: 1rem;
+    gap: 0.5rem;
+    justify-self: start;
+    min-width: 0;
   }
+
+  .header-center {
+    display: flex;
+    align-items: center;
+    justify-self: center;
+  }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    justify-self: end;
+    min-width: 0;
+  }
+
+  .icon-trigger,
+  .utility-link {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    min-width: 44px;
+    min-height: 44px;
+    flex-shrink: 0;
+    border: 1px solid rgba(64, 117, 166, 0.18);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.76);
+    color: #405c73;
+    text-decoration: none;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(47, 78, 105, 0.06);
+    transition:
+      color 160ms ease-out,
+      background-color 160ms ease-out;
+  }
+
+  .icon-trigger:hover,
+  .utility-link:hover {
+    color: #264f73;
+    background: rgba(64, 117, 166, 0.12);
+    text-decoration: none;
+  }
+
+  .utility-link[aria-current="page"] {
+    color: white;
+    background: #4075a6;
+    border-color: #4075a6;
+  }
+
+  .icon-trigger:focus-visible,
+  .utility-link:focus-visible,
+  .brand-link:focus-visible {
+    outline: 3px solid rgba(64, 117, 166, 0.4);
+    outline-offset: 2px;
+  }
+
+  .brand-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 0.85rem;
+    text-decoration: none;
+    transition: transform 160ms ease-out;
+  }
+
+  .brand-link:hover {
+    transform: translateY(-1px);
+  }
+
+  .brand-icon {
+    display: block;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 0.65rem;
+    object-fit: cover;
+    box-shadow: 0 2px 10px rgba(31, 57, 79, 0.14);
+  }
+
+  .desktop-nav {
+    display: none;
+    border: 1px solid rgba(64, 117, 166, 0.16);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.72);
+    box-shadow: 0 4px 14px rgba(47, 78, 105, 0.06);
+  }
+
+  .desktop-nav[hidden] {
+    display: none;
+  }
+
+  .desktop-nav ul {
+    display: flex;
+    align-items: center;
+    gap: 0.15rem;
+    padding: 0.2rem;
+    margin: 0;
+    list-style: none;
+  }
+
+  .desktop-nav li {
+    display: flex;
+  }
+
+  .desktop-nav a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 2.35rem;
+    padding: 0 0.85rem;
+    border-radius: 999px;
+    color: #405c73;
+    font-size: 0.88rem;
+    font-weight: 700;
+    text-decoration: none;
+    white-space: nowrap;
+    transition:
+      color 160ms ease-out,
+      background-color 160ms ease-out;
+  }
+
+  .desktop-nav a:hover {
+    color: #264f73;
+    background: rgba(64, 117, 166, 0.1);
+    text-decoration: none;
+  }
+
+  .desktop-nav a[aria-current="page"] {
+    color: white;
+    background: #4075a6;
+  }
+
+  .desktop-nav a:focus-visible {
+    outline: 3px solid rgba(64, 117, 166, 0.35);
+    outline-offset: 2px;
+  }
+
   .sign-in-pill {
     min-height: 44px;
-    padding: 0 0.9rem;
+    padding: 0 0.85rem;
     border-radius: 999px;
     border: 1px solid rgba(64, 117, 166, 0.3);
     background: rgba(255, 255, 255, 0.8);
     color: #315f89;
+    font-size: 0.88rem;
     font-weight: 700;
     cursor: pointer;
+    white-space: nowrap;
   }
+
   .sign-in-pill:focus-visible {
     outline: 3px solid rgba(64, 117, 166, 0.45);
     outline-offset: 2px;
   }
+
+  .nav-badge {
+    position: absolute;
+    top: -3px;
+    right: -2px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #b46b39;
+    color: white;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 13px;
+    text-align: center;
+    box-sizing: border-box;
+    border: 2px solid white;
+  }
+
+  .mobile-bottom-nav {
+    position: fixed;
+    z-index: 30;
+    left: 50%;
+    bottom: calc(0.75rem + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    max-width: calc(100vw - 1.5rem);
+    border: 1px solid rgba(64, 117, 166, 0.2);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.88);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    box-shadow: 0 10px 28px rgba(31, 57, 79, 0.14);
+  }
+
+  .mobile-bottom-nav[hidden] {
+    display: none;
+  }
+
+  .mobile-bottom-nav ul {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem;
+    margin: 0;
+    list-style: none;
+  }
+
+  .mobile-bottom-nav li {
+    display: flex;
+  }
+
+  .mobile-bottom-nav a {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.12rem;
+    min-width: 4.5rem;
+    min-height: 44px;
+    padding: 0.3rem 0.9rem;
+    border-radius: 999px;
+    color: #405c73;
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1.1;
+    text-decoration: none;
+    white-space: nowrap;
+    transition:
+      color 160ms ease-out,
+      background-color 160ms ease-out;
+  }
+
+  .mobile-bottom-nav a:hover {
+    color: #264f73;
+    background: rgba(64, 117, 166, 0.1);
+    text-decoration: none;
+  }
+
+  .mobile-bottom-nav a[aria-current="page"] {
+    color: white;
+    background: #4075a6;
+  }
+
+  .mobile-bottom-nav a:focus-visible {
+    outline: 3px solid rgba(64, 117, 166, 0.35);
+    outline-offset: 2px;
+  }
+
+  .drawer-brand-icon {
+    display: block;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 0.45rem;
+    object-fit: cover;
+  }
+
+  .drawer-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .drawer-nav ul {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .drawer-nav a,
+  .drawer-action-link,
+  .drawer-action-button {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: 0.55rem 0.85rem;
+    border: 0;
+    border-radius: 0.75rem;
+    background: transparent;
+    color: #20394e;
+    font: inherit;
+    font-size: 0.94rem;
+    font-weight: 600;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+    transition:
+      color 160ms ease-out,
+      background-color 160ms ease-out;
+  }
+
+  .drawer-nav a:hover,
+  .drawer-action-link:hover,
+  .drawer-action-button:hover {
+    background: rgba(64, 117, 166, 0.1);
+    color: #20394e;
+    text-decoration: none;
+  }
+
+  .drawer-nav a[aria-current="page"],
+  .drawer-action-link[aria-current="page"] {
+    background: #4075a6;
+    color: white;
+  }
+
+  .drawer-link-label {
+    flex: 1;
+  }
+
+  .drawer-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.35rem;
+    height: 1.35rem;
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    background: #b46b39;
+    color: white;
+    font-size: 0.72rem;
+    font-weight: 700;
+  }
+
+  .drawer-divider {
+    height: 1px;
+    margin: 0.35rem 0.25rem;
+    background: rgba(64, 117, 166, 0.16);
+  }
+
+  .drawer-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
   :global(.account-dialog-overlay) {
     position: fixed;
     inset: 0;
@@ -322,113 +925,30 @@
     border: 1px solid #4075a644;
     border-radius: 0.6rem;
   }
-  nav[hidden] {
-    visibility: hidden;
-  }
 
-  nav {
-    display: flex;
-    justify-content: center;
-    border: 1px solid rgba(64, 117, 166, 0.16);
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.72);
-    box-shadow: 0 6px 20px rgba(47, 78, 105, 0.08);
-  }
-
-  ul {
-    display: flex;
-    align-items: center;
-    min-height: 3rem;
-    padding: 0.25rem;
-    margin: 0;
-    list-style: none;
-  }
-
-  li {
-    display: flex;
-  }
-
-  nav a {
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 2.75rem;
-    min-height: 2.75rem;
-    padding: 0 0.85rem;
-    border-radius: 999px;
-    color: #405c73;
-    text-decoration: none;
-    transition:
-      color 160ms ease-out,
-      background-color 160ms ease-out;
-  }
-
-  .nav-badge {
-    position: absolute;
-    top: -3px;
-    right: -2px;
-    min-width: 17px;
-    height: 17px;
-    padding: 0 4px;
-    border-radius: 999px;
-    background: #b46b39;
-    color: white;
-    font-size: 0.68rem;
-    font-weight: 700;
-    line-height: 13px;
-    text-align: center;
-    box-sizing: border-box;
-    border: 2px solid white;
-  }
-
-  nav a:hover {
-    color: #264f73;
-    background: rgba(64, 117, 166, 0.1);
-    text-decoration: none;
-  }
-
-  nav a[aria-current="page"] {
-    color: white;
-    background: #4075a6;
-  }
-
-  nav a:focus-visible {
-    outline: 3px solid rgba(64, 117, 166, 0.32);
-    outline-offset: 2px;
-  }
-
-  @media (max-width: 30rem) {
+  @media (min-width: 48rem) {
     header {
-      padding-inline: 0.5rem;
-      padding-right: 3.75rem;
+      padding: 0.6rem 1.25rem;
     }
 
-    nav {
-      width: auto;
-      max-width: 100%;
-    }
-    ul {
-      width: 100%;
-    }
-    .account-control {
-      right: 0.5rem;
+    .desktop-nav:not([hidden]) {
+      display: flex;
     }
 
-    li {
-      flex: 1;
-      min-width: 0;
-    }
-
-    nav a {
-      width: 100%;
-      min-width: 2.25rem;
-      padding-inline: 0.25rem;
+    .mobile-bottom-nav {
+      display: none;
     }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    nav a {
+    .icon-trigger,
+    .utility-link,
+    .brand-link,
+    .desktop-nav a,
+    .mobile-bottom-nav a,
+    .drawer-nav a,
+    .drawer-action-link,
+    .drawer-action-button {
       transition: none;
     }
   }

@@ -663,7 +663,7 @@
   }
   .assistant-page {
     width: min(46rem, calc(100% - 2rem));
-    margin: 1.5rem auto 0;
+    margin: 1rem auto 0;
     height: auto;
     flex: 1;
     overflow: hidden;
@@ -673,6 +673,15 @@
     box-sizing: border-box;
     padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
     color: #20394e;
+  }
+  @media (max-width: 47.999rem) {
+    .assistant-page {
+      margin-top: 0.5rem;
+      padding-bottom: 0.35rem;
+    }
+    .heading-row {
+      padding-bottom: 0.5rem;
+    }
   }
   .heading-row {
     display: flex;

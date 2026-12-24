@@ -157,10 +157,10 @@
 <style>
   .homepage-container {
     width: min(100%, 52rem);
-    min-height: calc(100dvh - 4.25rem);
+    flex: 1;
     box-sizing: border-box;
     margin: 0 auto;
-    padding: clamp(3.5rem, 10vh, 7rem) 1.25rem 4rem;
+    padding: clamp(2rem, 8vh, 5.5rem) 1.25rem 2.5rem;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -391,12 +391,6 @@
     .primary-action,
     .secondary-action {
       transition: none;
-    }
-  }
-
-  @supports not (height: 100dvh) {
-    .homepage-container {
-      min-height: calc(100vh - 4.25rem);
     }
   }
 </style>
