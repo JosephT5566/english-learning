@@ -53,7 +53,10 @@ test.describe("Connected MCP clients management", () => {
 
     await page.route("**/v1/oauth/grants/*/revoke", async (route) => {
       revokeAuthHeader = route.request().headers()["authorization"];
-      const match = route.request().url().match(/\/v1\/oauth\/grants\/([^/]+)\/revoke$/);
+      const match = route
+        .request()
+        .url()
+        .match(/\/v1\/oauth\/grants\/([^/]+)\/revoke$/);
       revokedGrantId = match?.[1];
       await route.fulfill({ status: 204 });
     });
@@ -74,7 +77,10 @@ test.describe("Connected MCP clients management", () => {
     );
     expect(xssTriggered).toBeUndefined();
 
-    await page.getByRole("button", { name: /^revoke$/i }).first().click();
+    await page
+      .getByRole("button", { name: /^revoke$/i })
+      .first()
+      .click();
 
     await expect(page.getByText("Codex CLI")).toHaveCount(0);
     expect(revokedGrantId).toBe(codexGrantId);
@@ -96,9 +102,7 @@ test.describe("Connected MCP clients management", () => {
 
     await page.goto("./oauth/clients");
 
-    await expect(
-      page.getByText(/no connected mcp clients yet/i),
-    ).toBeVisible();
+    await expect(page.getByText(/no connected mcp clients yet/i)).toBeVisible();
   });
 
   test("shows unavailable message when OAuth grants endpoint returns 404", async ({

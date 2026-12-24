@@ -90,9 +90,9 @@ describe("Connected MCP clients page", () => {
 
     expect(await screen.findByText(xssName)).toBeVisible();
     expect(container.querySelector("img")).toBeNull();
-    expect(screen.getAllByText(/unverified client name/i).length).toBeGreaterThan(
-      0,
-    );
+    expect(
+      screen.getAllByText(/unverified client name/i).length,
+    ).toBeGreaterThan(0);
     expect(screen.getAllByText("Unnamed client")).toHaveLength(2);
     expect(screen.getAllByText(/mcp:read/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/mcp:propose/).length).toBeGreaterThan(0);
@@ -108,9 +108,9 @@ describe("Connected MCP clients page", () => {
     ).toBeGreaterThan(0);
     expect(screen.getAllByText(/\bactive\b/i).length).toBeGreaterThan(0);
     expect(screen.getByText(/\bexpired\b/i)).toBeVisible();
-    expect(
-      screen.getAllByRole("button", { name: /^revoke$/i }),
-    ).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: /^revoke$/i })).toHaveLength(
+      3,
+    );
   });
 
   it("shows empty state when no connected MCP clients exist", async () => {

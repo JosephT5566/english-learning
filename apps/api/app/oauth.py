@@ -83,6 +83,26 @@ class AuthorizeDecisionResponse(BaseModel):
     redirect_url: str
 
 
+class OAuthGrantItem(BaseModel):
+    """Non-sensitive OAuth grant summary for the connected clients page."""
+
+    id: UUID
+    client_id: UUID
+    client_name: str | None
+    scopes: list[str]
+    created_at: AwareDatetime
+    last_refreshed_at: AwareDatetime
+    idle_expires_at: AwareDatetime
+    absolute_expires_at: AwareDatetime
+    status: Literal["active", "expired"]
+
+
+class OAuthGrantListResponse(BaseModel):
+    """Owner-scoped list of active and expired OAuth grants."""
+
+    grants: list[OAuthGrantItem]
+
+
 def _require_oauth_enabled(request: Request) -> Settings:
     settings = request.app.state.settings
     if (
@@ -123,6 +143,15 @@ def _authorize_request_not_found() -> ApiError:
         status_code=status.HTTP_404_NOT_FOUND,
         code="authorize_request_not_found",
         message="The authorization request was not found or has expired.",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _oauth_grant_not_found() -> ApiError:
+    return ApiError(
+        status_code=status.HTTP_404_NOT_FOUND,
+        code="oauth_grant_not_found",
+        message="The connected client grant was not found.",
         headers={"Cache-Control": "no-store"},
     )
 
@@ -725,6 +754,103 @@ def decide_authorize_request(
         params["state"] = row.state
     return AuthorizeDecisionResponse(
         redirect_url=_redirect_with_params(row.redirect_uri, params)
+    )
+
+
+@router.get(
+    "/v1/oauth/grants",
+    response_model=OAuthGrantListResponse,
+)
+def list_oauth_grants(
+    response: Response,
+    _settings: OAuthSettingsDependency,
+    user: CurrentUserDependency,
+    session: DatabaseSession,
+) -> OAuthGrantListResponse:
+    response.headers["Cache-Control"] = "no-store"
+    rows = (
+        session.execute(
+            text(
+                """
+                SELECT
+                    g.id,
+                    g.client_id,
+                    c.client_name,
+                    g.scopes,
+                    g.created_at,
+                    g.last_refreshed_at,
+                    g.idle_expires_at,
+                    g.absolute_expires_at
+                FROM oauth_grants g
+                JOIN oauth_clients c ON c.client_id = g.client_id
+                WHERE g.user_id = :user_id
+                  AND g.revoked_at IS NULL
+                ORDER BY g.created_at DESC
+                """
+            ),
+            {"user_id": user.id},
+        )
+        .mappings()
+        .all()
+    )
+    now = auth_clock()
+    grants = [
+        OAuthGrantItem(
+            id=row.id,
+            client_id=row.client_id,
+            client_name=row.client_name,
+            scopes=row.scopes.split(),
+            created_at=row.created_at,
+            last_refreshed_at=row.last_refreshed_at,
+            idle_expires_at=row.idle_expires_at,
+            absolute_expires_at=row.absolute_expires_at,
+            status=(
+                "active"
+                if row.idle_expires_at > now and row.absolute_expires_at > now
+                else "expired"
+            ),
+        )
+        for row in rows
+    ]
+    return OAuthGrantListResponse(grants=grants)
+
+
+@router.post(
+    "/v1/oauth/grants/{grant_id}/revoke",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def revoke_oauth_grant(
+    grant_id: str,
+    _settings: OAuthSettingsDependency,
+    user: CurrentUserDependency,
+    session: DatabaseSession,
+) -> Response:
+    parsed_grant_id = _parse_client_id(grant_id)
+    if parsed_grant_id is None:
+        raise _oauth_grant_not_found()
+
+    row = (
+        session.execute(
+            text(
+                """
+                SELECT id, revoked_at
+                FROM oauth_grants
+                WHERE id = :grant_id AND user_id = :user_id
+                FOR UPDATE
+                """
+            ),
+            {"grant_id": parsed_grant_id, "user_id": user.id},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise _oauth_grant_not_found()
+
+    _revoke_grant(session, row.id, "user", auth_clock())
+    return Response(
+        status_code=status.HTTP_204_NO_CONTENT,
+        headers={"Cache-Control": "no-store"},
     )
 
 

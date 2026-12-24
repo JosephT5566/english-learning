@@ -45,7 +45,9 @@ describe("OAuth clients route layout guard", () => {
 
   it("redirects a signed-out visitor away from /oauth/clients to base root", async () => {
     await expect(
-      load(makeLoadEvent("https://example.test/oauth/clients", "/oauth/clients")),
+      load(
+        makeLoadEvent("https://example.test/oauth/clients", "/oauth/clients"),
+      ),
     ).rejects.toMatchObject({
       status: 307,
       location: "/",

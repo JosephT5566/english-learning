@@ -1277,3 +1277,77 @@ export async function decideOAuthAuthorizeRequest(
   }
   return { redirect_url: data.redirect_url };
 }
+
+export type OAuthGrant = {
+  id: string;
+  client_id: string;
+  client_name: string | null;
+  scopes: string[];
+  created_at: string;
+  last_refreshed_at: string;
+  idle_expires_at: string;
+  absolute_expires_at: string;
+  status: "active" | "expired";
+};
+
+function isOAuthGrant(value: unknown): value is OAuthGrant {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    value.id.trim().length > 0 &&
+    typeof value.client_id === "string" &&
+    value.client_id.trim().length > 0 &&
+    (value.client_name === null || typeof value.client_name === "string") &&
+    Array.isArray(value.scopes) &&
+    value.scopes.every((scope) => typeof scope === "string") &&
+    typeof value.created_at === "string" &&
+    Number.isFinite(Date.parse(value.created_at)) &&
+    typeof value.last_refreshed_at === "string" &&
+    Number.isFinite(Date.parse(value.last_refreshed_at)) &&
+    typeof value.idle_expires_at === "string" &&
+    Number.isFinite(Date.parse(value.idle_expires_at)) &&
+    typeof value.absolute_expires_at === "string" &&
+    Number.isFinite(Date.parse(value.absolute_expires_at)) &&
+    (value.status === "active" || value.status === "expired")
+  );
+}
+
+export async function listOAuthGrants(): Promise<OAuthGrant[]> {
+  const data = await authenticatedRequest("/v1/oauth/grants");
+  if (
+    !isRecord(data) ||
+    !Array.isArray(data.grants) ||
+    !data.grants.every(isOAuthGrant)
+  ) {
+    throw new ApiClientError(
+      "The connected MCP clients response was invalid.",
+      "invalid_response",
+      true,
+    );
+  }
+  return data.grants.map((grant) => ({
+    id: grant.id,
+    client_id: grant.client_id,
+    client_name: grant.client_name,
+    scopes: [...grant.scopes],
+    created_at: grant.created_at,
+    last_refreshed_at: grant.last_refreshed_at,
+    idle_expires_at: grant.idle_expires_at,
+    absolute_expires_at: grant.absolute_expires_at,
+    status: grant.status,
+  }));
+}
+
+export async function revokeOAuthGrant(grantId: string): Promise<void> {
+  const response = await authenticatedResponse(
+    `/v1/oauth/grants/${encodeURIComponent(grantId)}/revoke`,
+    { method: "POST" },
+  );
+  if (response.status !== 204) {
+    throw new ApiClientError(
+      "The revoke connected client response was invalid.",
+      "invalid_response",
+      true,
+    );
+  }
+}

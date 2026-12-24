@@ -1,5 +1,6 @@
 <script lang="ts">
   import { DropdownMenu } from "bits-ui";
+  import { resolve } from "$app/paths";
   import { reloadForUpdate } from "$lib/pwa/register";
   import UserRound from "@lucide/svelte/icons/user-round";
   import type { getProfile } from "$lib/auth";
@@ -119,6 +120,24 @@
             class="flex min-h-11 cursor-pointer items-center rounded-xl px-3 outline-none data-highlighted:bg-[#4075a6]/10"
             onSelect={reloadForUpdate}>Reload to update</DropdownMenu.Item
           >
+        {/if}
+        {#if signedIn && !guest}
+          <DropdownMenu.Item
+            class="flex min-h-11 cursor-pointer items-center rounded-xl px-3 text-inherit no-underline outline-none data-highlighted:bg-[#4075a6]/10"
+            onkeydown={(event) => {
+              if (event.key === "Enter" || event.key === " ")
+                event.stopPropagation();
+            }}
+            onSelect={() => {
+              open = false;
+            }}
+          >
+            {#snippet child({ props })}
+              <a {...props} href={resolve("/oauth/clients")}>
+                Connected MCP clients
+              </a>
+            {/snippet}
+          </DropdownMenu.Item>
         {/if}
         <DropdownMenu.Item
           class="flex min-h-11 cursor-pointer items-center rounded-xl px-3 outline-none data-highlighted:bg-[#4075a6]/10"
