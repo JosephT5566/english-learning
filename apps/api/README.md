@@ -385,7 +385,9 @@ enabling `MCP_OAUTH_ENABLED=true`. They are not verified by automated tests.
    `elo_`/`elx_` pair).
 6. Verify revocation and rollback:
    - Revoke the token via `POST https://<api-host>/oauth/revoke` (or log out
-     from the client) and confirm subsequent `/mcp` calls return `401`.
+     from the client) and confirm subsequent `/mcp` calls return `401`. Users
+     can also revoke a connected client from the app's Connected MCP clients
+     page (account menu), which calls `POST /v1/oauth/grants/{grant_id}/revoke`.
    - Rollback: set `MCP_OAUTH_ENABLED=false` (or shift traffic back to the
      previous revision); existing `ela_` Bearer clients continue to work.
 

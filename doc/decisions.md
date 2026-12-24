@@ -1618,3 +1618,41 @@ Added commented defaults in `apps/api/.env.example` and
 `deploy/cloud-run/release.env.example`, and documented OAuth 2.1 setup and
 maintainer-run (not yet verified) live Codex CLI verification steps in
 `apps/api/README.md`.
+
+## 2026-12-24: OAuth connected MCP client grant management (#168 PR D)
+
+Added owner-scoped connected MCP client management endpoints in
+`apps/api/app/oauth.py` (hidden from OpenAPI under the existing OAuth router):
+`GET /v1/oauth/grants` and `POST /v1/oauth/grants/{grant_id}/revoke`. Both
+endpoints require `MCP_OAUTH_ENABLED=true` (returning `404 endpoint_not_found`
+in the standard API error envelope when disabled), authenticate exclusively via
+`ela_` app Bearer tokens (rejecting `elo_` tokens with `401`), and set
+`Cache-Control: no-store`.
+
+`GET /v1/oauth/grants` returns non-revoked grants for `current_user.id` ordered
+by `created_at DESC` with `id`, `client_id`, `client_name`, `scopes`,
+`created_at`, `last_refreshed_at`, `idle_expires_at`, `absolute_expires_at`,
+and computed `status` (`active` vs `expired`) without exposing token hashes,
+client secrets, or `user_id`. `last_refreshed_at` is exposed instead of
+`oauth_clients.last_used_at` because `last_refreshed_at` is per-grant (set at
+grant creation and updated on token refresh, not on `/mcp` calls) whereas
+`oauth_clients.last_used_at` is shared across users of the same client.
+
+`POST /v1/oauth/grants/{grant_id}/revoke` parses `grant_id` manually so invalid
+UUIDs, unknown grant IDs, and grants owned by another user all return `404`
+with `oauth_grant_not_found` (no `422` validation leak or cross-user
+enumeration). For an owned grant, it locks the row with `FOR UPDATE` and calls
+`_revoke_grant(..., "user", now)`, which sets `revoked_at`/`revoked_reason`
+only when `revoked_at IS NULL` (keeping repeated revocations idempotent with
+`204 No Content` and preserving the original reason) and deletes the grant's
+`oauth_access_tokens` rows so existing `elo_` access tokens fail immediately on
+`/mcp` and `elx_` refresh tokens fail on `/oauth/token`.
+
+On the frontend, `src/lib/api/client.ts` exports `OAuthGrant`,
+`listOAuthGrants`, and `revokeOAuthGrant`; `src/routes/oauth/clients/+page.svelte`
+(`prerender = true`, kept behind the existing signed-in layout guard) displays
+each grant with plain-text `client_name` (never `{@html}`), an "Unverified
+client name" note, "Unnamed client" fallback, plain-English scope descriptions,
+localized Created and Last refreshed timestamps, Active/Expired status, and a
+Revoke action. `src/lib/components/AccountMenu.svelte` links signed-in
+(non-guest) users to `resolve("/oauth/clients")` as "Connected MCP clients".
