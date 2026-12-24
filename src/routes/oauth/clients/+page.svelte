@@ -129,6 +129,7 @@
     const session = $authSession;
     untrack(() => {
       if (session.kind === "initializing") {
+        resetState();
         loading = true;
         return;
       }
@@ -157,8 +158,19 @@
       <div class="alert-box" role="alert">
         <p>You're offline. Reconnect to manage connected MCP clients.</p>
       </div>
-    {:else if $authSession.kind === "initializing" || loading}
+    {:else if $authSession.kind === "initializing" || loading || ($authSession.kind === "authenticated" && loadedOwnerId !== currentOwnerId)}
       <p class="status-copy">Loading connected MCP clients...</p>
+    {:else if $authSession.kind === "expired"}
+      <div class="info-box">
+        <p>
+          Your session has ended. Sign in again to view and manage connected MCP
+          clients.
+        </p>
+      </div>
+    {:else if $authSession.kind !== "authenticated"}
+      <div class="info-box">
+        <p>Sign in to view and manage connected MCP clients.</p>
+      </div>
     {:else if unavailable}
       <div class="info-box">
         <p>Connected MCP clients management is currently unavailable.</p>
@@ -202,7 +214,7 @@
             <li class="grant-item">
               <div class="grant-header">
                 <div class="grant-title-group">
-                  <h2 class="client-name">
+                  <h2 class="client-name" id={`grant-name-${grant.id}`}>
                     {displayClientName(grant.client_name)}
                   </h2>
                   <span class="unverified-note">Unverified client name</span>
@@ -242,6 +254,7 @@
                   class="secondary-button"
                   disabled={isRevoking}
                   aria-busy={isRevoking}
+                  aria-describedby={`grant-name-${grant.id}`}
                   onclick={() => void handleRevoke(grant)}
                 >
                   Revoke
